@@ -1,14 +1,15 @@
 // The demo's server, in the page: it answers the app's /api requests and feeds its event streams
 // from the sample data in demo-fixtures.ts, so the real app runs with no Tern, omp or server.
 // Prompts stream a canned reply as omp's would (`live`, then the `chat` entry); asks, approvals,
-// side questions and ✦ resolve; sessions start, close, park, rewind and resume; Waiting's taps and
-// a scripted voice call behave. The bell subscribes, but nothing is ever pushed (demo.test.ts keeps
-// this list honest).
+// side questions and ✦ resolve; sessions start, close, park, rewind and resume; Waiting's taps,
+// a scripted voice call and an agent's phone call (answered by `?call=demo-call#/b/23`) behave. The
+// bell subscribes, but nothing is ever pushed (demo.test.ts keeps this list honest).
 import type { Agent, AskField, ChangedFile, ChatEntry, ContextUse, Img, Item, LimitView, Run, State, Voice } from "./api";
 import { approvalQuestion, denyReason, STRETCH_BLOCK } from "../lib/bridge-state";
 import { CONTINUE_AFTER_MS, CONTINUE_TEXT } from "../lib/usage-limit";
 import { CLOSED_AGENTS, keepsTool, matchesWords, parseSearch } from "../lib/search";
 import { WAITING_ACTIONS } from "../lib/waiting-view";
+import { voiceContext } from "../lib/voice-context";
 import { onList } from "./lib";
 import { withOpen } from "./stretch";
 import { DemoWaiting } from "./demo-waiting";
@@ -21,8 +22,10 @@ import {
   CONTEXT_WINDOW,
   DEEPEN,
   DENY_REASON_REPLY,
+  FIREBASE,
   HOME,
   OPEN_TURN_REPLY,
+  PHONE_CALL,
   REPLIES,
   ROLES,
   TERN_SESSIONS,
@@ -117,6 +120,8 @@ export class DemoServer {
   private closed: DemoClosed[];
   private dismissed = new Set<string>();
   private waiting: DemoWaiting;
+  /** The agent's call (`call_user`) from block 23, as the server keeps one: it rings until answered, declined or taken at the desk. */
+  private phoneCall: { state: "ringing" | "answered" | "declined" | "desk"; ringUntil: number };
 
   constructor(readonly clock: Clock = realClock) {
     const now = clock.now();
@@ -130,6 +135,7 @@ export class DemoServer {
     });
     this.closed = demoClosed(now);
     this.waiting = new DemoWaiting(now);
+    this.phoneCall = { state: "ringing", ringUntil: now + PHONE_CALL.ringSeconds * 1000 };
   }
 
   state(): State {
@@ -196,6 +202,9 @@ export class DemoServer {
       if (path === "/api/waiting") return json(this.waiting.view(this.clock.now()));
       if (path === "/api/companions") return json({ companions: COMPANIONS });
       if (path === "/api/push/key") return json({ key: DEMO_PUSH_KEY });
+      if (path === "/api/call/firebase") return json(FIREBASE);
+      const phone = /^\/api\/call\/([A-Za-z0-9-]{1,64})$/.exec(path);
+      if (phone) return phone[1] === PHONE_CALL.id ? json(this.callView()) : json({ error: "no such call" }, 404);
       const sub = /^\/api\/blocks\/(\d+)\/(subagents|btw-history)$/.exec(path);
       if (!sub) return json({ error: NOT_FOUND }, 404);
       const s = this.find(sub[1]);
@@ -215,6 +224,17 @@ export class DemoServer {
     if (path === "/api/closed/resume" || path === "/api/closed/dismiss") return this.closedAction(path.endsWith("/dismiss"), body);
     // Subscribe and unsubscribe: the demo keeps no subscription, it only confirms.
     if (path.startsWith("/api/push/")) return json({ ok: true });
+    // The Call app's FCM token: the demo has no Firebase project to ring it through, so it only confirms.
+    if (path === "/api/call/devices") return str(body.token) ? json({ ok: true }) : json({ error: "bad token" }, 400);
+    const phoneAction = /^\/api\/call\/([A-Za-z0-9-]{1,64})\/(answer|decline|desk)$/.exec(path);
+    if (phoneAction) {
+      if (phoneAction[1] !== PHONE_CALL.id) return json({ error: "no such call" }, 404);
+      if (this.phoneCall.state !== "ringing") return json({ error: `the call was already ${this.phoneCall.state}` }, 409);
+      const action = phoneAction[2];
+      // At the desk, Tern's window would bring the session to the front: nothing to see in the page.
+      this.phoneCall.state = action === "answer" ? "answered" : action === "decline" ? "declined" : "desk";
+      return json(action === "answer" ? { block: PHONE_CALL.block } : { ok: true });
+    }
     const waitingAction = WAITING_ACTIONS.find((a) => path === `/api/waiting/${a}`);
     if (waitingAction) {
       const r = this.waiting.act(waitingAction, body, this.clock.now());
@@ -752,10 +772,18 @@ export class DemoServer {
     if (!s.item.agent) return json({ error: "voice needs an omp session connected to tern-mobile" }, 409);
     if (s.item.live?.caps?.voice !== true) return json({ error: "this omp can't run voice calls (update omp)" }, 409);
     if (s.voice) return json({ error: "a voice call is already running" }, 409);
-    const call: Voice = { phase: "connecting", user: "", assistant: "", ended: false, error: "", attempt: str(body.attempt).slice(0, 64) };
-    this.setVoice(s, call);
+    const voice: Voice = { phase: "connecting", user: "", assistant: "", ended: false, error: "", attempt: str(body.attempt).slice(0, 64) };
+    this.setVoice(s, voice);
     const at = (ms: number, fn: () => void) => this.after(s, ms, fn, s.callTimers);
     at(800, () => this.setVoice(s, { ...s.voice!, phase: "listening" }));
+    const context = voiceContext(s.chat);
+    // The page answering the agent's call: the demo has no Call app, so the page's start answers it.
+    if (str(body.call) === PHONE_CALL.id && s.item.block === PHONE_CALL.block && (this.phoneCall.state === "ringing" || this.phoneCall.state === "answered")) {
+      this.phoneCall.state = "answered";
+      at(2000, () => this.setVoice(s, { ...s.voice!, user: PHONE_CALL.hello }));
+      at(2800, () => this.setVoice(s, { ...s.voice!, assistant: PHONE_CALL.spoken }));
+      return json({ sdp: VOICE.sdp, context, reason: PHONE_CALL.reason });
+    }
     at(2600, () => this.setVoice(s, { ...s.voice!, user: VOICE.ask }));
     at(3400, () => {
       if (s.item.status === "blocked") return this.setVoice(s, { ...s.voice!, assistant: VOICE.busy });
@@ -765,7 +793,14 @@ export class DemoServer {
         this.toPane(s, "queued", s.queued);
       } else this.startTurn(s, VOICE.ask, [], VOICE.reply);
     });
-    return json({ sdp: VOICE.sdp });
+    return json({ sdp: VOICE.sdp, context });
+  }
+
+  /** GET /api/call/<id>: what the Call app shows while it rings. */
+  private callView() {
+    const item = this.find(PHONE_CALL.block)?.item;
+    const title = item ? `${item.tag ? `${item.tag}: ` : ""}${item.title}` : "omp";
+    return { id: PHONE_CALL.id, block: PHONE_CALL.block, title, reason: PHONE_CALL.reason, state: this.phoneCall.state, ringUntil: this.phoneCall.ringUntil };
   }
 
   // ---------- shells, sessions and Closed ----------

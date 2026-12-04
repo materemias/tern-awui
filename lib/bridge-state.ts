@@ -7,8 +7,10 @@ import { arr, num, obj, str, type Obj } from "./json";
  * keeps them equal). 2: the extension reports its `build`. 3: it forwards ✦ presses (`deepen`).
  * 4: it runs voice calls (`voice`, `hangup`). 5: it reports pending tool approvals (`approval`).
  * 6: a `send` with `keepDraft` leaves omp's editor as it is (a deny's reason, a usage-limit continue).
+ * 7: phone calls (`call`, `call-cancel`; a `voice` start may carry the call's reason).
+ * 8: the server says whether a phone can ring (`calls`); `call_user` is offered only then.
  */
-export const PROTOCOL = 6;
+export const PROTOCOL = 8;
 
 /** `status`: blocked while an ask dialog or tool approval waits on the user; `since` when it last changed. */
 export type BridgeState = {

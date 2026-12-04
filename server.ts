@@ -18,7 +18,7 @@ import type { Server, ServerWebSocket, Subprocess } from "bun";
 import webpush, { type PushSubscription, type RequestOptions } from "web-push";
 import { arr, num, obj, str, type Obj } from "./lib/json";
 import { IMAGE_MIMES, TranscriptImages, readChatFile, readLastStop, readPendingCall, recapStale, scanFacts, type ChatEntry, type ErrorStop, type Facts } from "./lib/transcript";
-import { countSubagents, listSubagents, regularFile, subagentDir, subagentFile, validSubagentName, type Subagent, type SubagentFacts } from "./lib/subagents";
+import { countSubagents, isTranscript, listSubagents, subagentDir, subagentFile, validSubagentName, type Subagent, type SubagentFacts } from "./lib/subagents";
 import { readBtwHistory } from "./lib/btw-history";
 import { compactAtPercent, type Compaction } from "./lib/compaction";
 import { forgetRepos, repoOf } from "./lib/git";
@@ -26,7 +26,7 @@ import { queryRecaps, querySessionRecaps, recapMark, withRecaps } from "./lib/re
 import { answerSteps, appliedAfter, KEYS, promptImages, type Applied, type PromptImage } from "./lib/input";
 import { approvalQuestion, denyReason, emptyState, foldVoice, listChanged, parseBridgeState, PROTOCOL, STRETCH_BLOCK, type ApprovalView, type BridgeState, type Caps, type ContextUse, type Job, type Voice } from "./lib/bridge-state";
 import { extensionCheck, offersCommand, sessionMismatch, type InstallStatus, type Mismatch } from "./lib/extension-check";
-import { claudeDir, codexDir, configDir, docIcon, installedExtension, ompDataDir, ternNotesDir } from "./lib/paths";
+import { claudeDir, codexDir, configDir, docIcon, installedExtension, migrateConfigDir, ompDataDir, ternNotesDir } from "./lib/paths";
 import { ensureToken, sameToken } from "./lib/auth";
 import { recentProjects } from "./lib/projects";
 import { closedSessions, IdList, openableFolder, resumableCwd } from "./lib/closed";
@@ -35,11 +35,15 @@ import { otherSessions } from "./lib/other-agents";
 import { CLOSED_AGENTS, type ClosedAgent } from "./lib/search";
 import { rowKeys, statePatch } from "./lib/state-patch";
 import { chatKeys, chatUpdate, type ChatKeys } from "./lib/chat-patch";
-import { vapidSubject } from "./lib/push";
+import { plainText, vapidSubject } from "./lib/push";
+import { voiceContext } from "./lib/voice-context";
 import { WaitingWatch } from "./lib/waiting";
 import { companions } from "./lib/companions";
 import { blockOf, rowId, WAITING_ACTIONS, type OnMe } from "./lib/waiting-view";
 import { writePrivateFile } from "./lib/private-file";
+import { callRefusal, DEFAULT_CALL_RULES, parseCallHistory, parseCallRules, withCall } from "./lib/call-rules";
+import { fcmSender, parseServiceAccount, type FcmMessage, type FcmSend } from "./lib/fcm";
+import { ANDROID_PACKAGE, firebaseOptions } from "./lib/firebase-config";
 import { CONTINUE_AFTER_MS, CONTINUE_TEXT, limitKind, resetFromMessage, resetFromUsage, type LimitView } from "./lib/usage-limit";
 
 const DOC_MAX_BYTES = 512 * 1024;
@@ -66,6 +70,8 @@ const BRIDGE_REPLY_MS = 2000;
 const VOICE_START_MS = 30_000;
 /** A voice call nobody watches (the phone closed without hanging up) ends after this long. */
 const VOICE_ORPHAN_MS = 30_000;
+/** A phone's voice call starts with the session's recent conversation; a transcript slower than this starts it without. */
+const VOICE_CONTEXT_MS = 1000;
 /** A WebRTC offer is a few KB; anything far bigger isn't one. */
 const MAX_SDP = 64 * 1024;
 /** A finish is reported only if the session stays idle this long (no follow-up turn). */
@@ -76,6 +82,8 @@ const PROJECTS_TIMEOUT_MS = 5000;
 const WAITING_TIMEOUT_MS = 10_000;
 /** Longest prompt or draft the API takes (characters). */
 const MAX_TEXT = 1_000_000;
+/** Longest `call_user` reason kept (characters): a few spoken sentences. */
+const CALL_REASON_MAX = 2000;
 /** A phone's id for one prompt it sends (a UUID): a resend after a failed send carries the same one. */
 const SEND_ID = /^[A-Za-z0-9-]{1,64}$/;
 /** A send that succeeded is remembered this long by its id, so a resend does nothing; the newest this many. */
@@ -105,6 +113,8 @@ export type ServerOptions = {
   dist?: string;
   /** Delivers one Web Push message; web-push's by default. */
   sendNotification?: (subscription: PushSubscription, payload: string, options: RequestOptions) => Promise<unknown>;
+  /** Sends one FCM message to a phone (call rings and stops); FCM v1 with the config dir's service account by default. */
+  sendFcm?: FcmSend;
   /** How long after a usage limit resets a scheduled continue goes, so it doesn't race the provider's clock; a minute by default. */
   continueAfterMs?: number;
 };
@@ -120,6 +130,7 @@ export type ServerHandle = {
 export function startServer(options: ServerOptions = {}): ServerHandle {
   const env = options.env ?? process.env;
   const HOME = options.home ?? homedir();
+  migrateConfigDir(HOME, env);
   const CONFIG_DIR = configDir(env, HOME);
 
   const PORT = Number(env.TERN_AWUI_PORT ?? 4380);
@@ -205,7 +216,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     if (!pushSubs.size) return;
     const item = await findItem(pane);
     if (stopped) return;
-    const title = item ? `${item.tag ? `${item.tag}: ` : ""}${item.title}` : "omp";
+    const title = sessionTitle(item);
     const entries = sessionId ? ((await readChat(sessionId, 20))?.entries ?? []) : [];
     if (stopped) return;
     // As the row: the open question first, then the tool approval, then the reply.
@@ -215,7 +226,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     const approval = kind === "blocked" ? bridges.get(pane)?.state.approval : null;
     const detail = ask
       ? ask.question
-      : approval ? approvalQuestion(approval) : said?.role === "assistant" ? said.text.replace(/[*`#_>]/g, "") : "";
+      : approval ? approvalQuestion(approval) : said?.role === "assistant" ? plainText(said.text) : "";
     const body = `${kind === "blocked" ? "Needs you" : "Finished"}${detail ? ` · ${detail.trim().slice(0, 160)}` : ""}`;
     // `badge`: the app icon's count of unseen updates, set by the service worker while the app is closed.
     await pushAll(JSON.stringify({ title, body, block: pane, badge: unseen.size }));
@@ -325,6 +336,194 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
       );
   }
 
+  // ---------- phone calls (call_user) ----------
+
+  // An omp agent rings the user's phone (the tern-awui+ app) through FCM. The server holds the
+  // user's rules; the app fetches the call's details here, answers or declines it, and opens the
+  // session, where the page starts the voice call with the call's reason.
+  const CALL_RULES_FILE = join(CONFIG_DIR, "call.json");
+  const CALL_DEVICES_FILE = join(CONFIG_DIR, "call-devices.json");
+  const CALL_HISTORY_FILE = join(CONFIG_DIR, "call-history.json");
+  const SERVICE_ACCOUNT_FILE = join(CONFIG_DIR, "firebase-service-account.json");
+  const GOOGLE_SERVICES_FILE = join(CONFIG_DIR, "google-services.json");
+  /** Phones kept registered; a reinstall or token refresh adds one, FCM's verdicts prune them. */
+  const CALL_DEVICES_MAX = 20;
+  /** How often every registered token is checked with FCM (a dry run), so an uninstalled app stops counting. */
+  const CALL_VALIDATE_MS = 6 * 3600_000;
+
+  /** A config file's JSON; undefined when it is missing or unreadable. */
+  function readConfigJson(file: string): unknown {
+    try {
+      return JSON.parse(readFileSync(file, "utf8"));
+    } catch {
+      return undefined;
+    }
+  }
+  const serviceAccount = () => parseServiceAccount(readConfigJson(SERVICE_ACCOUNT_FILE));
+  const sendFcm = options.sendFcm ?? fcmSender(serviceAccount);
+
+  type CallDevice = { token: string; name: string; at: number };
+  function callDevices(): CallDevice[] {
+    return arr(readConfigJson(CALL_DEVICES_FILE))
+      .map(obj)
+      .filter((d) => str(d.token))
+      .map((d) => ({ token: str(d.token), name: str(d.name), at: num(d.at) }));
+  }
+
+  type CallState = "ringing" | "answered" | "declined" | "desk" | "missed" | "cancelled";
+  type CallOutcome = "answered" | "declined" | "at_desk" | "missed" | "refused" | "failed" | "cancelled";
+  type CallSocket = ServerWebSocket<{ pane: string | null }>;
+  /** `ws`: the extension connection that placed it, which hears its outcome once (`replied`). */
+  type PhoneCall = { id: string; block: string; reason: string; state: CallState; ringUntil: number; endedAt: number; ws: CallSocket; timer?: Timer; replied: boolean };
+  const phoneCalls = new Map<string, PhoneCall>();
+
+  /** Ended calls stay queryable this long (an app that wakes late learns the call is over). */
+  const CALL_KEEP_MS = 10 * 60_000;
+  function pruneCalls() {
+    for (const [id, c] of phoneCalls) if (c.endedAt && Date.now() - c.endedAt > CALL_KEEP_MS) phoneCalls.delete(id);
+  }
+
+  function replyCall(ws: CallSocket, id: string, outcome: CallOutcome, detail: string) {
+    ws.send(JSON.stringify({ t: "call", id, outcome, detail }));
+  }
+
+  /** Sends `message` to every registered phone; tokens FCM reports dead are dropped. */
+  async function messageDevices(devices: CallDevice[], message: Omit<FcmMessage, "token">): Promise<{ sent: number; error: string }> {
+    const results = await Promise.all(devices.map((d) => sendFcm({ ...message, token: d.token })));
+    const gone = new Set(devices.filter((_, i) => { const r = results[i]; return !r.ok && r.gone; }).map((d) => d.token));
+    if (gone.size && !stopped) {
+      writePrivateFile(CALL_DEVICES_FILE, JSON.stringify(callDevices().filter((d) => !gone.has(d.token))));
+      console.log(`call: FCM reported ${gone.size} phone token(s) gone; removed`);
+      refreshCalls();
+    }
+    const failed = results.find((r) => !r.ok);
+    return { sent: results.filter((r) => r.ok).length, error: failed && !failed.ok ? failed.error : "" };
+  }
+
+  /**
+   * What the bridges were last told: 0 for `{ t: "calls", on: false }`, else the call's ring time
+   * (`{ t: "calls", on: true, ringSeconds }`). The extension offers `call_user` only while it is on.
+   */
+  let callsRing = 0;
+  const tellCalls = (ws: CallSocket, ring: number) => ws.send(JSON.stringify(ring ? { t: "calls", on: true, ringSeconds: ring } : { t: "calls", on: false }));
+  /** Re-evaluates whether an agent's call could ring (a registered phone, the user's rules, a usable service account) and how long; when that changed, every bridge hears it. True when it changed. */
+  function refreshCalls(): boolean {
+    if (stopped) return false;
+    const on = callDevices().length > 0 && existsSync(CALL_RULES_FILE) && serviceAccount() !== null;
+    const ring = on ? parseCallRules(readConfigJson(CALL_RULES_FILE)).ringSeconds : 0;
+    if (ring === callsRing) return false;
+    callsRing = ring;
+    for (const b of bridges.values()) tellCalls(b.ws, ring);
+    return true;
+  }
+  /** Editing the rules, the service account or the phones by hand turns `call_user` on or off at once. */
+  const CALL_CONFIG = new Set([basename(CALL_RULES_FILE), basename(SERVICE_ACCOUNT_FILE), basename(CALL_DEVICES_FILE)]);
+  let callConfigWatcher: FSWatcher | null = null;
+  try {
+    callConfigWatcher = watch(CONFIG_DIR, (_e, f) => f && CALL_CONFIG.has(f) && refreshCalls());
+    callConfigWatcher.on("error", (error) => console.error(`call: stopped watching ${CONFIG_DIR}:`, error));
+  } catch (error) {
+    console.error(`call: couldn't watch ${CONFIG_DIR}; call settings edited by hand apply on the next call:`, error);
+  }
+
+  /** Checks every registered token with an FCM dry run; the gone ones are dropped. */
+  async function validateDevices() {
+    const devices = callDevices();
+    if (devices.length) await messageDevices(devices, { data: { type: "ping" }, validateOnly: true });
+    refreshCalls();
+  }
+  const callValidation = setInterval(() => void validateDevices(), CALL_VALIDATE_MS);
+  void validateDevices();
+
+  /** Tells the call's omp its outcome, unless it already heard one. */
+  function replyOnce(c: PhoneCall, outcome: CallOutcome, detail: string) {
+    if (c.replied) return;
+    c.replied = true;
+    replyCall(c.ws, c.id, outcome, detail);
+  }
+
+  /**
+   * Ends a ringing call: the phones stop ringing (`notify`), and its omp hears the outcome (null: the
+   * caller tells it later, with `replyOnce`). False when it wasn't ringing.
+   */
+  function endCall(c: PhoneCall, state: Exclude<CallState, "ringing">, outcome: CallOutcome | null, detail: string, notify = true): boolean {
+    if (c.state !== "ringing") return false;
+    clearTimeout(c.timer);
+    c.state = state;
+    c.endedAt = Date.now();
+    if (notify) void messageDevices(callDevices(), { data: { type: "call-end", id: c.id, state } });
+    if (outcome) replyOnce(c, outcome, detail);
+    return true;
+  }
+
+  /** An agent's `call_user`: checked against the user's rules, then rung on every phone. */
+  async function placeCall(ws: CallSocket, id: string, reason: string) {
+    const pane = ws.data.pane;
+    if (!pane || bridges.get(pane)?.ws !== ws) return replyCall(ws, id, "failed", "this omp session isn't its pane's connection to tern-awui");
+    if (bridges.get(pane)!.state.caps?.voice !== true) return replyCall(ws, id, "refused", "this omp can't run voice calls, so it can't call (update omp)");
+    refreshCalls();
+    if (!reason) return replyCall(ws, id, "refused", "the call has no reason");
+    if (!existsSync(CALL_RULES_FILE)) return replyCall(ws, id, "refused", "phone calls are not set up on the server (no call.json)");
+    pruneCalls();
+    const rules = parseCallRules(readConfigJson(CALL_RULES_FILE));
+    const devices = callDevices();
+    const refusal = callRefusal({
+      rules,
+      history: parseCallHistory(readConfigJson(CALL_HISTORY_FILE)),
+      now: Date.now(),
+      ringing: [...phoneCalls.values()].some((c) => c.state === "ringing"),
+      devices: devices.length,
+      serviceAccount: serviceAccount() !== null,
+    });
+    if (refusal) return replyCall(ws, id, "refused", refusal);
+    const ringMs = rules.ringSeconds * 1000;
+    const c: PhoneCall = { id, block: pane, reason, state: "ringing", ringUntil: Date.now() + ringMs, endedAt: 0, ws, replied: false };
+    c.timer = setTimeout(() => endCall(c, "missed", "missed", `nobody answered within ${rules.ringSeconds} seconds`), ringMs);
+    phoneCalls.set(id, c);
+    // Counted before the send, so a call placed meanwhile sees it; uncounted again if nothing rang.
+    const placedAt = Date.now();
+    let counted = false;
+    let sent = 0;
+    let error = "the tern-awui server failed to send the ring";
+    try {
+      writePrivateFile(CALL_HISTORY_FILE, JSON.stringify(withCall(parseCallHistory(readConfigJson(CALL_HISTORY_FILE)), placedAt)));
+      counted = true;
+      ({ sent, error } = await messageDevices(devices, { data: { type: "call", id, block: pane, ringSeconds: String(rules.ringSeconds), ringUntil: String(c.ringUntil) }, ttlSeconds: rules.ringSeconds }));
+      if (stopped) sent = 0;
+    } finally {
+      // No phone took it: nothing rang, so it isn't counted and no phone needs a stop.
+      if (!sent) {
+        endCall(c, "cancelled", "failed", stopped ? "the tern-awui server stopped" : `no phone could be reached (${error})`, false);
+        if (counted) {
+          const history = parseCallHistory(readConfigJson(CALL_HISTORY_FILE));
+          const at = history.indexOf(placedAt);
+          if (at >= 0) writePrivateFile(CALL_HISTORY_FILE, JSON.stringify(history.toSpliced(at, 1)));
+        }
+      }
+    }
+  }
+
+  /** The extension's connection closed: its ringing calls stop (it can't hear the outcome any more). */
+  function dropCalls(ws: CallSocket) {
+    for (const c of phoneCalls.values()) {
+      if (c.ws !== ws || c.state !== "ringing") continue;
+      c.replied = true;
+      endCall(c, "cancelled", "failed", "lost the tern-awui server");
+    }
+  }
+
+  /** POST /api/call/devices: the Call app's FCM token; the first phone also creates call.json with the defaults. */
+  function registerDevice(body: Obj): Response {
+    const token = str(body.token);
+    if (!token || token.length > 4096) return json({ error: "bad token" }, 400);
+    const name = str(body.name).trim().slice(0, 80) || "Android";
+    const devices = [...callDevices().filter((d) => d.token !== token), { token, name, at: Date.now() }].slice(-CALL_DEVICES_MAX);
+    writePrivateFile(CALL_DEVICES_FILE, JSON.stringify(devices));
+    if (!existsSync(CALL_RULES_FILE)) writePrivateFile(CALL_RULES_FILE, `${JSON.stringify(DEFAULT_CALL_RULES, null, 2)}\n`);
+    refreshCalls();
+    return json({ ok: true });
+  }
+
   // ---------- tern CLI ----------
 
   /**
@@ -415,6 +614,8 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     };
   }
 
+  /** Voice starts still reading their session's context, by bridge: settled once omp has the start. */
+  const voiceStarts = new Map<Bridge, Promise<void>>();
   /** Pending hang-ups of voice calls no phone watches, by pane. */
   const voiceOrphans = new Map<string, Timer>();
   /** A call whose phone went away (closed tab, lost network) would talk to nobody until omp's stop key. */
@@ -1042,6 +1243,9 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     distWatcher.on("error", () => {});
   } catch {}
 
+  /** A session as push notifications and calls name it. */
+  const sessionTitle = (item: Item | undefined) => (item ? `${item.tag ? `${item.tag}: ` : ""}${item.title}` : "omp");
+
   async function findItem(block: string): Promise<Item | undefined> {
     const s = await getState();
     for (const p of s.projects) for (const i of p.items) if (i.block === block) return i;
@@ -1165,6 +1369,13 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
   async function readChat(sessionId: string, limit: number): Promise<{ entries: ChatEntry[] } | null> {
     const chat = await parseSessionChat(sessionId, limit);
     return chat && withImages(chat, transcriptPath(sessionId));
+  }
+
+  /** A session's recent conversation for a voice call's model (`voiceContext`); "" when the transcript is slow to read. */
+  async function sessionVoiceContext(sessionId: string): Promise<string> {
+    const read = parseSessionChat(sessionId, 40).catch(() => null);
+    const chat = await Promise.race([read, Bun.sleep(VOICE_CONTEXT_MS).then(() => null)]);
+    return voiceContext(chat?.entries ?? []);
   }
 
   /**
@@ -1718,7 +1929,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
               } else {
                 const path = transcript && subagentFile(transcript, sub);
                 follow(path);
-                const file = path && regularFile(path) ? path : null;
+                const file = path && isTranscript(path) ? path : null;
                 const st = file ? statSync(file) : null;
                 const etag = st ? `${file}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}` : "none";
                 if (etag !== lastDetail) {
@@ -1973,6 +2184,21 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
       const found = await Promise.race([companions(env, HOME), Bun.sleep(3000).then(() => null)]);
       return found ? json({ companions: found }) : json({ error: "timed out" }, 504);
     }
+    if (req.method === "GET" && path === "/api/call/firebase") {
+      const firebase = firebaseOptions(readConfigJson(GOOGLE_SERVICES_FILE));
+      if (firebase) return json(firebase);
+      const error = existsSync(GOOGLE_SERVICES_FILE) ? `${GOOGLE_SERVICES_FILE} has no Android app ${ANDROID_PACKAGE}` : `no ${GOOGLE_SERVICES_FILE}`;
+      return json({ error }, 404);
+    }
+    const phoneCall = /^\/api\/call\/([A-Za-z0-9-]{1,64})(?:\/(answer|decline|desk))?$/.exec(path);
+    if (req.method === "GET" && phoneCall && !phoneCall[2]) {
+      pruneCalls();
+      const c = phoneCalls.get(phoneCall[1]);
+      if (!c) return json({ error: "no such call" }, 404);
+      const item = await findItem(c.block);
+      // As push notifications name the session.
+      return json({ id: c.id, block: c.block, title: sessionTitle(item), reason: c.reason, state: c.state, ringUntil: c.ringUntil });
+    }
     if (req.method !== "POST") return json({ error: "not found" }, 404);
 
     // Cross-site forms cannot set custom headers; this keeps the POSTs same-origin.
@@ -1995,6 +2221,26 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
       // so it doesn't mean notifications were turned off.
       else if (pushSubs.delete(endpoint)) console.log(`push: a device on ${endpoint.split("/")[2]} removed a subscription`);
       savePushSubs();
+      return json({ ok: true });
+    }
+    if (path === "/api/call/devices") return registerDevice(body);
+    if (phoneCall?.[2]) {
+      const c = phoneCalls.get(phoneCall[1]);
+      if (!c) return json({ error: "no such call" }, 404);
+      const action = phoneCall[2];
+      const ended =
+        action === "answer" ? endCall(c, "answered", "answered", "the user picked up")
+        : action === "decline" ? endCall(c, "declined", "declined", "the user declined the call")
+        : endCall(c, "desk", null, "");
+      if (!ended) return json({ error: `the call was already ${c.state}` }, 409);
+      if (action === "answer") return json({ block: c.block });
+      // At the desk: the calling session's pane comes to the front in Tern, as Show on desktop does;
+      // the phone hears back at once, the agent once Tern is done.
+      if (action === "desk")
+        void tern(["focus", c.block]).then(({ error }) => {
+          if (error) console.error(`call: couldn't show block ${c.block} on the desktop: ${error}`);
+          replyOnce(c, "at_desk", error ? "the user is at the desk, but Tern could not bring this session to the front" : "the user is at the desk; the session is in front of them in Tern");
+        });
       return json({ ok: true });
     }
     const done = (err: string | null) => (err ? json({ error: err }, 502) : json({ ok: true }));
@@ -2030,9 +2276,25 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
           // hang-up and the bridge-replacement hang-up all see it while omp is still signaling.
           const attempt = str(body.attempt).slice(0, 64);
           setVoice(block, bridge, { phase: "connecting", user: "", assistant: "", ended: false, error: "", attempt });
-          const r = await bridgeRequest(bridge, { t: "voice", sdp, attempt }, VOICE_START_MS);
+          // The voice model learns what the session has been doing, and when the phone answers a
+          // `call_user`, why the agent called. A hang-up meanwhile waits until omp has the start, so it ends that call.
+          const sent = Promise.withResolvers<void>();
+          voiceStarts.set(bridge, sent.promise);
+          let context = "";
+          try {
+            if (bridge.state.sessionId) context = await sessionVoiceContext(bridge.state.sessionId);
+          } finally {
+            voiceStarts.delete(bridge);
+            sent.resolve();
+          }
+          if (bridges.get(block) !== bridge || (bridge.voice as Voice | null)?.attempt !== attempt) return done("omp disconnected");
+          const answered = phoneCalls.get(str(body.call));
+          const call = answered?.block === block && answered.state === "answered" ? { reason: answered.reason } : undefined;
+          console.log(`voice: ${block} start, context ${context.length} chars, call ${call ? "yes" : "no"}`);
+          const r = await bridgeRequest(bridge, { t: "voice", sdp, attempt, ...(context && { context }), ...(call && { call }) }, VOICE_START_MS);
           const error = bridgeError(r, "omp did not start the call") ?? (typeof r?.sdp === "string" ? null : "omp sent no answer");
-          if (!error) return json({ sdp: r!.sdp });
+          // The page appends the same context, and the call's reason, over its own data channel to the voice model.
+          if (!error) return json({ sdp: r!.sdp, context, ...(call && { reason: call.reason }) });
           // No answer in time: omp may still bring the call up, so end that start (and only that one).
           if (!r) void bridgeRequest(bridge, { t: "hangup", attempt });
           // Read again: the call may have changed while omp answered (TS keeps the pre-await narrowing).
@@ -2042,6 +2304,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
         }
         case "hangup":
           if (!bridge) return json({ ok: true });
+          await voiceStarts.get(bridge);
           // With `attempt`, only that start's call: an automatic cleanup must not end a newer call.
           return done(bridgeError(await bridgeRequest(bridge, { t: "hangup", ...(str(body.attempt) && { attempt: str(body.attempt).slice(0, 64) }) })));
         case "btw": {
@@ -2325,6 +2588,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     const previous = bridges.get(pane);
     if (previous) {
       previous.ws.send(JSON.stringify({ t: "watch", on: false }));
+      tellCalls(previous.ws, 0);
       abandonRequests(previous);
       // Only the pane's bridge reaches the phone: a call on the old connection can't be steered.
       if (previous.voice) previous.ws.send(JSON.stringify({ t: "hangup", seq: 0 }));
@@ -2340,6 +2604,8 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
       voice: null,
     });
     invalidateState();
+    // A fresh connection starts without `call_user`; tell it whether calls can ring (a change already told every bridge).
+    if (!refreshCalls()) tellCalls(ws, callsRing);
     // A fresh connection starts unwatched; tell it if a phone already looks at this pane.
     if (paneListeners.has(pane)) tellWatched(pane);
   }
@@ -2378,13 +2644,16 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     stopped = true;
     cancelRetry?.();
     clearInterval(safety);
+    clearInterval(callValidation);
     for (const timer of doneTimers.values()) clearTimeout(timer);
     ternEvents?.kill();
     for (const timer of voiceOrphans.values()) clearTimeout(timer);
+    for (const c of phoneCalls.values()) clearTimeout(c.timer);
     for (const timer of appointmentTimers.values()) clearTimeout(timer);
     historyWatcher?.close();
     waiting.stop();
     distWatcher?.close();
+    callConfigWatcher?.close();
     for (const finish of [...openStreams]) finish();
     await server?.stop(true);
     clearTimeout(stateTimer ?? undefined);
@@ -2458,6 +2727,26 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
             if (bridges.get(ws.data.pane)?.ws !== ws) return;
             const payload = { id: str(msg.id), text: str(msg.text), done: msg.done === true, error: str(msg.error) };
             emit(ws.data.pane, "btw", payload);
+            return;
+          }
+          if (msg.t === "call") {
+            const id = msg.id;
+            if (typeof id !== "string" || !SEND_ID.test(id)) {
+              // Only an id the extension can match is worth an answer.
+              if (typeof id === "string" && id.length <= 64) return replyCall(ws, id, "failed", "the call's id is malformed");
+              return console.error("call: dropped a call frame with an unusable id");
+            }
+            if (phoneCalls.has(id)) return console.error(`call: ignored a second call frame for ${id}`);
+            void placeCall(ws, id, str(msg.reason).trim().slice(0, CALL_REASON_MAX)).catch((error) => {
+              console.error("call failed", error);
+              // A call that already rings ends (and replies) on its own.
+              if (!phoneCalls.has(id)) replyCall(ws, id, "failed", "the tern-awui server failed to place the call");
+            });
+            return;
+          }
+          if (msg.t === "call-cancel") {
+            const c = phoneCalls.get(str(msg.id));
+            if (c?.ws === ws) endCall(c, "cancelled", "cancelled", "the agent cancelled the call");
             return;
           }
           if (msg.t === "voice" && ws.data.pane) {
@@ -2550,6 +2839,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
           }
         },
         close(ws) {
+          dropCalls(ws);
           dropSocket(ws);
         },
       },

@@ -27,7 +27,7 @@ function stopOnLimit(retryMs: number): string {
 const continues = () => extension.inbox.filter((m) => m.t === "send" && m.text === CONTINUE_TEXT && m.keepDraft === true).length;
 /** Anything typed into omp's editor or pane: a continue must do neither. */
 const typed = () => extension.inbox.filter((m) => m.t === "set").length + s.calls().filter((c) => c[0] === "send").length;
-const saved = () => JSON.parse(readFileSync(`${s.home}/.config/tern-mobile/continues.json`, "utf8")) as unknown[];
+const saved = () => JSON.parse(readFileSync(`${s.home}/.config/tern-awui/continues.json`, "utf8")) as unknown[];
 
 beforeAll(async () => {
   s.transcript.result("ask1", "ask", 4500);

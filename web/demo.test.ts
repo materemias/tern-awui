@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { ApprovalView, ChatEntry, Closed, Item, LimitView, Run, State, StretchState, Voice, Waiting } from "./api";
 import { DemoServer, demoEventSource, type Clock, type Sink } from "./demo-backend";
 import { isOld } from "./lib";
-import { ASK_FORM, demoLive, VOICE } from "./demo-fixtures";
+import { ASK_FORM, demoLive, FIREBASE, PHONE_CALL, VOICE } from "./demo-fixtures";
 import { parseAskForm } from "../lib/ask-form";
 import { WAITING_ACTIONS } from "../lib/waiting-view";
 
@@ -315,7 +315,7 @@ describe("demo backend", () => {
     const { clock, server } = setup();
     const { all, last } = open(server, clock, "16");
     const r = await post(server, "/api/blocks/16/voice", { sdp: "v=0\r\n", attempt: "a1" });
-    expect(await r.json()).toEqual({ sdp: VOICE.sdp });
+    expect(await r.json()).toEqual({ sdp: VOICE.sdp, context: expect.stringContaining("User: how does the phone reach omp?") });
     expect((await post(server, "/api/blocks/16/voice", { sdp: "v=0\r\n", attempt: "a2" })).status).toBe(409);
     clock.advance(60_000);
     const phases = all("voice").map((v) => v?.phase);
@@ -377,6 +377,30 @@ describe("demo backend", () => {
     clock.advance(5_000);
     expect(itemOf(last("state"), "31")).toMatchObject({ starting: false, status: "idle", live: { mismatch: null } });
   });
+
+  test("an agent's phone call: the Call app reads it, answering names its session, and the page's call hears why", async () => {
+    const { clock, server } = setup();
+    expect(await get<typeof FIREBASE>(server, "/api/call/firebase")).toEqual(FIREBASE);
+    const ringing = await get<{ block: string; title: string; reason: string; state: string }>(server, `/api/call/${PHONE_CALL.id}`);
+    expect(ringing).toMatchObject({ block: "23", reason: PHONE_CALL.reason, state: "ringing" });
+    expect(ringing.title).toContain("Give prod more workers");
+    expect((await server.fetch(new URL("/api/call/other", "http://demo.test"))).status).toBe(404);
+    expect(await (await post(server, `/api/call/${PHONE_CALL.id}/answer`, {})).json()).toEqual({ block: "23" });
+    expect((await post(server, `/api/call/${PHONE_CALL.id}/decline`, {})).status).toBe(409);
+    const { last } = open(server, clock, "23");
+    const voice = await (await post(server, "/api/blocks/23/voice", { sdp: "v=0", attempt: "a", call: PHONE_CALL.id })).json();
+    // The page tells the voice model why it called and what the session has been doing.
+    expect(voice).toMatchObject({ reason: PHONE_CALL.reason, context: expect.stringContaining("User: ") });
+    clock.advance(3000);
+    expect(last("voice")).toMatchObject({ phase: "listening", user: PHONE_CALL.hello, assistant: PHONE_CALL.spoken });
+  });
+
+  test("at the desk: the agent's call stops ringing and can't be answered after", async () => {
+    const { server } = setup();
+    expect(await (await post(server, `/api/call/${PHONE_CALL.id}/desk`, {})).json()).toEqual({ ok: true });
+    expect((await get<{ state: string }>(server, `/api/call/${PHONE_CALL.id}`)).state).toBe("desk");
+    expect((await post(server, `/api/call/${PHONE_CALL.id}/answer`, {})).status).toBe(409);
+  });
 });
 
 // ---------- the guardrail: the demo keeps up with the server ----------
@@ -412,6 +436,11 @@ function serverRoutes(): string[] {
   // Single GET routes under a block, and the blob route.
   for (const m of SERVER.matchAll(/\/\^\\\/api\\\/blocks\\\/\(\\d\+\)\\\/([a-z-]+)\$\//g)) routes.add(`GET /api/blocks/<n>/${m[1]}`);
   if (SERVER.includes("/^\\/api\\/blob\\/")) routes.add("GET /api/blob/<hash>");
+  // The agent's phone call by id: its GET, and its actions' alternation, POSTs.
+  const call = /\(\?:\\\/\(([a-z|]+)\)\)\?\$\/\.exec\(path\)/.exec(SERVER.slice(SERVER.indexOf("/^\\/api\\/call\\/(")));
+  if (!call) throw new Error("server.ts no longer has the phone call routes' regex");
+  routes.add("GET /api/call/<id>");
+  for (const a of call[1].split("|")) routes.add(`POST /api/call/<id>/${a}`);
   // Sterna's actions, routed by template.
   if (!SERVER.includes("path === `/api/waiting/${action}`")) throw new Error("server.ts routes Sterna's actions another way");
   for (const a of WAITING_ACTIONS) routes.add(`POST /api/waiting/${a}`);
@@ -430,7 +459,7 @@ function serverEvents(): string[] {
 describe("the demo covers the server", () => {
   test("the source reads find the routes and events they should", () => {
     // A changed source layout must fail here, not pass by finding nothing.
-    expect(serverRoutes()).toEqual(expect.arrayContaining(["GET /api/state", "POST /api/new", "POST /api/blocks/<n>/approve", "GET /api/blocks/<n>/subagents", "POST /api/waiting/snooze"]));
+    expect(serverRoutes()).toEqual(expect.arrayContaining(["GET /api/state", "POST /api/new", "POST /api/blocks/<n>/approve", "GET /api/blocks/<n>/subagents", "POST /api/waiting/snooze", "GET /api/call/<id>", "POST /api/call/<id>/answer", "POST /api/call/devices", "GET /api/call/firebase"]));
     expect(serverEvents()).toEqual(expect.arrayContaining(["state", "chat", "chatpatch", "approval", "voice", "waiting", "btw"]));
   });
 
@@ -439,7 +468,7 @@ describe("the demo covers the server", () => {
     for (const route of serverRoutes()) {
       if (ROUTES_OUT[route]) continue;
       const [method, path] = route.split(" ");
-      const url = new URL(path.replace("<n>", "16"), "http://demo.test");
+      const url = new URL(path.replace("<n>", "16").replace("<id>", PHONE_CALL.id), "http://demo.test");
       // A fresh server each: an earlier route (close) must not take the block away from a later one.
       const r = await new DemoServer(new ManualClock()).fetch(url, method === "GET" ? {} : { method, body: "{}" });
       // The demo's own JSON replies: an error string, or none.

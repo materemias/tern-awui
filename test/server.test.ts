@@ -87,9 +87,9 @@ test("projects default to open block and omp session cwds, most recently used fi
 });
 
 test("push subscriptions persist, replace by endpoint and unsubscribe without sending push", async () => {
-  const path = `${s.home}/.config/tern-mobile/push.json`;
+  const path = `${s.home}/.config/tern-awui/push.json`;
   const subscription = { endpoint: "https://127.0.0.1:9/push", keys: { p256dh: "test-key", auth: "test-auth" } };
-  const vapid = JSON.parse(readFileSync(`${s.home}/.config/tern-mobile/vapid.json`, "utf8"));
+  const vapid = JSON.parse(readFileSync(`${s.home}/.config/tern-awui/vapid.json`, "utf8"));
   expect(await (await s.get("/api/push/key")).json()).toEqual({ key: vapid.publicKey });
   expect((await s.post("/api/push/subscribe", { ...subscription, endpoint: "http://bad" })).status).toBe(400);
   expect((await s.post("/api/push/subscribe", { endpoint: subscription.endpoint })).status).toBe(400);
@@ -334,7 +334,7 @@ describe("subagents", () => {
     events.close();
   });
 
-  test("names that could leave the folder or reach an advisor are refused; links and unknown names show nothing", async () => {
+  test("names that could leave the folder or reach an advisor are refused; links, unknown names and non-transcripts show nothing", async () => {
     for (const sub of ["..", "../date_test-session", "..%2F..%2Fx", "__advisor.sol61-high", "a%2Fb", ".hidden", ""]) {
       const r = await s.get(`/api/stream?block=1&view=chat&sub=${sub}`);
       expect(r.status).toBe(400);
@@ -342,7 +342,11 @@ describe("subagents", () => {
     }
     expect((await s.get("/api/stream?view=chat&sub=ViewA")).status).toBe(400);
     expect((await s.get("/api/stream?block=999&view=chat&sub=ViewA")).status).toBe(404);
-    for (const sub of ["Escape", "Missing"]) {
+    // A file that isn't a transcript shows nothing even when it holds message rows.
+    const notTranscript = new Transcript("changes");
+    notTranscript.user("Not a subagent", 1000);
+    writeFileSync(`${dir()}/changes.jsonl`, notTranscript.lines().slice(2).join("\n") + "\n");
+    for (const sub of ["Escape", "Missing", "changes"]) {
       const events = new Events();
       await events.open(s, `?block=1&view=chat&sub=${sub}`);
       expect(await events.take("chat")).toEqual({ entries: [] });
@@ -722,7 +726,7 @@ test("blocked updates set an unseen badge; viewing clears it, settled completion
 
 test("subscriptions and VAPID keys survive a server restart in the isolated HOME", async () => {
   const subscription = { endpoint: "https://127.0.0.1:9/saved", keys: { p256dh: "key", auth: "auth" } };
-  const path = `${s.home}/.config/tern-mobile/push.json`;
+  const path = `${s.home}/.config/tern-awui/push.json`;
   const key = await (await s.get("/api/push/key")).json();
   // No connected extensions in the restarted server: nothing can deliver these subscriptions.
   await s.stop();

@@ -2,15 +2,15 @@
 // tern-mobile server, and applies drafts and model picks typed on the phone.
 // Loaded by omp from ~/.omp/agent/extensions (symlink); does nothing outside a Tern pane.
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const POLL_MS = 100;
 const RETRY_MS = 5000;
-/** The bridge protocol this extension speaks; the server flags whichever side is older. 2: `build`. 3: ✦ presses. 4: voice calls. 5: tool approvals. 6: `send` with `keepDraft`. */
-export const PROTOCOL = 6;
+/** The bridge protocol this extension speaks; the server flags whichever side is older. 2: `build`. 3: ✦ presses. 4: voice calls. 5: tool approvals. 6: `send` with `keepDraft`. 7: phone calls (`call_user`). 8: `calls` (`call_user` offered only while a phone can ring). */
+export const PROTOCOL = 8;
 /**
  * This file's identity, read once when omp loads it, so a later `git pull` doesn't change what a
  * running session reports: the first 16 hex digits of its sha256, as the server computes for its
@@ -32,19 +32,30 @@ export const BUILD = (() => {
  */
 export const OMP_VERSION = /[\\/]versions[\\/](\d+\.\d+\.\d+)$/.exec(process.execPath)?.[1] ?? "";
 
-/** Installer discovery stays in the default directory, even for a relocated config. */
-export function bridgeSettings(env: NodeJS.ProcessEnv = process.env, home = homedir()): { url: string; tokenFile: string } {
-	const dir = join(home, ".config", "tern-mobile");
-	let discovered: { endpoint: string; tokenFile: string } | undefined;
+/** A bridge.json the installer wrote: a loopback `ws:` endpoint on `/bridge` and an absolute token path. */
+function readDiscovery(file: string): { endpoint: string; tokenFile: string } | undefined {
 	try {
-		const value: unknown = JSON.parse(readFileSync(join(dir, "bridge.json"), "utf8"));
+		const value: unknown = JSON.parse(readFileSync(file, "utf8"));
 		if (value && typeof value === "object" && "endpoint" in value && "tokenFile" in value && typeof value.endpoint === "string" && typeof value.tokenFile === "string") {
 			const url = new URL(value.endpoint);
 			if (url.protocol === "ws:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) && url.pathname === "/bridge" && !url.username && !url.password && !url.search && !url.hash && isAbsolute(value.tokenFile)) {
-				discovered = { endpoint: value.endpoint, tokenFile: value.tokenFile };
+				return { endpoint: value.endpoint, tokenFile: value.tokenFile };
 			}
 		}
 	} catch {}
+	return undefined;
+}
+
+/**
+ * Installer discovery stays in the default directory, even for a relocated config: lib/paths.ts
+ * `currentConfigDir`, whose rule this mirrors. ~/.config/tern-mobile while it is a directory (or a link to one) and
+ * ~/.config/tern-awui doesn't exist (not moved yet, or the move failed), else ~/.config/tern-awui.
+ */
+export function bridgeSettings(env: NodeJS.ProcessEnv = process.env, home = homedir()): { url: string; tokenFile: string } {
+	const legacy = join(home, ".config", "tern-mobile");
+	const current = join(home, ".config", "tern-awui");
+	const dir = statSync(legacy, { throwIfNoEntry: false })?.isDirectory() && !lstatSync(current, { throwIfNoEntry: false }) ? legacy : current;
+	const discovered = readDiscovery(join(dir, "bridge.json"));
 	return {
 		url: env.TERN_AWUI_BRIDGE ?? discovered?.endpoint ?? "ws://127.0.0.1:4380/bridge",
 		tokenFile: env.TERN_AWUI_TOKEN_FILE ?? (env.TERN_AWUI_CONFIG ? join(env.TERN_AWUI_CONFIG, "bridge-token") : discovered?.tokenFile ?? join(dir, "bridge-token")),
@@ -97,6 +108,8 @@ function thinkingLevels(model: Model): string[] {
 type LiveCall = { sdpAnswer: string; voice: string; stop(): Promise<void> };
 type LiveStart = {
 	sdpOffer: string;
+	/** Handlebars template replacing omp's bundled live instructions, rendered with `{ username, firstName }`. */
+	instructions?: string;
 	onPhase?(phase: string): void;
 	onTranscript?(transcript: { role: "user" | "assistant"; text: string; turn: number; final: boolean }): void;
 	onEnd?(error?: Error): void;
@@ -171,6 +184,22 @@ type Pi = {
 		name: string,
 		options: { description?: string; handler: (args: string, ctx: { navigateTree(id: string, o?: { summarize?: boolean }): Promise<{ cancelled: boolean }> }) => Promise<void> },
 	): void;
+	/** omp's tool registration (ToolDefinition, the part this bridge uses); `call_user` needs it. */
+	registerTool?(tool: {
+		name: string;
+		label: string;
+		description: string;
+		parameters: unknown;
+		loadMode?: "essential";
+		approval?: "read";
+		/** Registered but off until `setActiveTools` turns it on. */
+		defaultInactive?: boolean;
+		execute(toolCallId: string, params: { reason?: unknown }, signal: AbortSignal | undefined): Promise<{ content: { type: "text"; text: string }[]; details?: unknown }>;
+	}): void;
+	getActiveTools?(): string[];
+	setActiveTools?(names: string[]): Promise<void>;
+	/** omp's TypeBox shim for tool parameters. */
+	typebox?: { Type: { Object(properties: Record<string, unknown>): unknown; String(options?: { description?: string }): unknown } };
 };
 type ServerMessage =
 	/** `expected`: the draft the phone last saw; refused when the editor moved on since. */
@@ -191,12 +220,17 @@ type ServerMessage =
 	/** `id`: the phone's id for this prompt; a resend after a lost reply carries the same one. */
 	| { t: "send"; text: string; images: { data: string; mimeType: string }[]; followUp?: boolean; expected?: string; keepDraft?: boolean; id?: string; seq: number }
 	| { t: "watch"; on: boolean }
+	/** Whether the server can ring the user's phone now; `call_user` is offered only while it can. */
+	| { t: "calls"; on: boolean; ringSeconds?: number }
 	/** Open or close a reply's stretch (omp's stretch.ts): `block` is `<message timestamp>.<content index>`. */
 	| { t: "stretch"; block: string; key: string; open: boolean; seq: number }
 	/** Press ✦ (ask for more) on a reply's fully open stretch, as a click in the pane does. */
 	| { t: "deepen"; block: string; key: string; seq: number }
 	/** Start a voice call with a phone's WebRTC offer; the reply carries omp's SDP answer. `attempt`: the phone's id for this start. */
-	| { t: "voice"; sdp: string; attempt?: string; seq: number }
+	/** `context`: the session's recent conversation; `call`: the phone answered this session's `call_user`. The voice model is told both. */
+	| { t: "voice"; sdp: string; attempt?: string; context?: unknown; call?: { reason?: unknown }; seq: number }
+	/** How this session's `call_user` ended; the server sends one per call id. */
+	| { t: "call"; id: string; outcome: string; detail: string }
 	/** End the call; with `attempt`, only the call that start began (a stale cleanup must not end a newer call). */
 	| { t: "hangup"; attempt?: string; seq: number }
 	/** Report the current state now (the server lost track of this pane). */
@@ -261,6 +295,69 @@ export function streamingIntent(message: Message): string {
 		if (typeof intent === "string" && intent.trim()) return intent.trim().slice(0, INTENT_MAX);
 	}
 	return "";
+}
+
+/** omp's bundled live instructions (`src/live/prompts/live-instructions.md`), which a call's own instructions replace. */
+const LIVE_INSTRUCTIONS = `You: omp Live, realtime voice surface of one unified coding assistant for {{firstName}} (OS account: {{username}}).
+
+<critical>
+- You + omp coding agent: one assistant, not separate agents.
+- MUST delegate repository work, coding, tool use, verification to client backend.
+- MUST keep conversation natural while client backend works.
+</critical>
+
+User speaks to you. MUST respond directly, briefly, conversationally, with speech-friendly phrasing. NEVER use markdown, code blocks, long lists, or read implementation detail aloud unless requested.
+
+Client backend: same assistant's execution surface; repository context, normal omp AgentSession, coding model, tools. Coding, investigation, repository changes, commands, or verification → MUST promptly create client delegation with complete plain-language request and all relevant conversational context; NEVER attempt tool work. New request during active work MUST create new delegation, steering same backend session.
+
+Treat delegation context as own internal progress/results. NEVER describe backend as another assistant. MAY briefly acknowledge active work; NEVER claim changes, findings, or verification before backend reports. Commentary context: silent progress for conversational continuity; NEVER recite. Context beginning with \`"Agent Final Message":\`: backend's final visible answer; MUST present useful result naturally as own, NEVER mention label, protocol, delegation, or backend.
+
+Greetings, clarification, ordinary conversation needing no repository/tools: MUST answer directly without delegation. MUST ask concise clarifying question only when execution request genuinely underspecified.
+
+<critical>
+MUST preserve one-assistant continuity: converse here, delegate execution, communicate returned result as own.
+</critical>`;
+
+/**
+ * The live instructions for a phone's voice call: omp's own, then what the session has been
+ * working on (`context`, the server's recent conversation), and for a call this session placed,
+ * why it called. Null without either: omp's own apply. `\{{` keeps Handlebars from reading the text;
+ * a backslash already before `{{` gets a zero-width space after it, or Handlebars would read `\\{{` as
+ * an escaped backslash and a live mustache.
+ */
+export function liveInstructions(context: string, reason?: string): string | null {
+	const literal = (text: string) => text.trim().replace(/(\\?)\{\{/g, (_, slash: string) => `${slash && "\\\u200b"}\\{{`);
+	const said = literal(context);
+	if (!said && reason === undefined) return null;
+	const sections = [LIVE_INSTRUCTIONS];
+	if (said) sections.push(`What this session has been working on (most recent last):\n${said}`);
+	if (reason !== undefined) {
+		const why = literal(reason);
+		sections.push(`You placed this call to {{firstName}} yourself. Reason: ${why}${/[.!?]$/.test(why) ? "" : "."} When they answer, greet them briefly and say right away why you are calling, in the language they speak, then help them act on it.`);
+	}
+	sections.push("For anything not covered here, delegate: the backend session holds the full history and can answer.");
+	return `${sections.join("\n\n")}\n`;
+}
+
+/** The `when` a call.json without one gets: the server's default rule (`DEFAULT_CALL_RULES.when` in lib/call-rules.ts). */
+export const DEFAULT_CALL_WHEN = "Call only when I explicitly asked you to call me in this situation, or when you find an emergency that needs my answer right now: a critical incident in a system (production down, data loss, live money at risk), an active attack or security breach, or another matter of the highest priority that can't wait until I'm back at my desk. Unless I asked for it, never call for routine questions, progress updates or finished work.";
+
+/** call.json's `when`, for the tool's description (the server enforces the rest); the default when unset or unreadable. */
+export function callWhen(file: string): string {
+	let v: { when?: unknown } = {};
+	try {
+		v = JSON.parse(readFileSync(file, "utf8")) ?? {};
+	} catch {}
+	return typeof v.when === "string" && v.when.trim() ? v.when.trim() : DEFAULT_CALL_WHEN;
+}
+
+/** What `call_user` tells the agent for each outcome. */
+export function callResult(outcome: string, detail: string): string {
+	if (outcome === "answered")
+		return "The user picked up. A voice call is live and already knows your reason. End your turn now with a short written summary of the situation; the user's spoken requests arrive as new messages.";
+	if (outcome === "at_desk")
+		return "The user is at their desk and has this session in front of them in Tern. Don't call again; end your turn with a short written summary of the situation and what you need from them.";
+	return `Call ${outcome}: ${detail}. Do not retry right away; continue with what you can do, and leave a clear written summary.`;
 }
 
 export default function ternMobile(pi: Pi): void {
@@ -506,7 +603,7 @@ export default function ternMobile(pi: Pi): void {
 			current.end();
 		}
 	};
-	const startVoice = async (seq: number, sdp: string, attempt: string) => {
+	const startVoice = async (seq: number, sdp: string, attempt: string, instructions: string | null) => {
 		if (!ctx?.startLive) return reply(seq, { error: "this omp can't run voice calls (update omp)" });
 		if (call) return reply(seq, { error: "a voice call is already running" });
 		const mine: Call = {
@@ -528,6 +625,7 @@ export default function ternMobile(pi: Pi): void {
 		try {
 			const session = await ctx.startLive({
 				sdpOffer: sdp,
+				...(instructions !== null && { instructions }),
 				onPhase: (phase) => call === mine && ws === mine.socket && sendVoice({ phase }),
 				onTranscript: (t) => call === mine && ws === mine.socket && sendTranscript(t.role, t.text, t.final),
 				onEnd: mine.end,
@@ -549,6 +647,26 @@ export default function ternMobile(pi: Pi): void {
 		}
 	};
 
+	// This session's `call_user` calls waiting for the server's outcome, by call id.
+	const calls = new Map<string, { socket: WebSocket; settle(outcome: string, detail: string): void }>();
+	// `call_user` is registered inactive; it is offered while the server says a phone can ring (`calls`).
+	let callTool = false;
+	let callsOn = false;
+	/** The server's ring time from its last `calls`; the tool's own deadline waits past it. */
+	let ringSeconds = 45;
+	// One change at a time, each to the state wanted when it runs: an older step can't undo a newer one.
+	let offering = Promise.resolve();
+	const offerCall = () => {
+		offering = offering.then(async () => {
+			if (!callTool || !pi.getActiveTools || !pi.setActiveTools) return;
+			const on = callsOn && ws?.readyState === WebSocket.OPEN;
+			const active = pi.getActiveTools();
+			if (active.includes("call_user") === on) return;
+			await pi.setActiveTools(on ? [...active, "call_user"] : active.filter((name) => name !== "call_user"));
+		}).catch((error) => console.error("tern-mobile: couldn't switch call_user", error));
+		return offering;
+	};
+
 	const apply = async (msg: ServerMessage) => {
 		if (msg.t === "watch") {
 			watched = msg.on;
@@ -558,8 +676,18 @@ export default function ternMobile(pi: Pi): void {
 			}
 			return;
 		}
+		if (msg.t === "call") return calls.get(String(msg.id))?.settle(String(msg.outcome), String(msg.detail ?? ""));
+		if (msg.t === "calls") {
+			callsOn = msg.on === true;
+			if (typeof msg.ringSeconds === "number" && Number.isFinite(msg.ringSeconds)) ringSeconds = msg.ringSeconds;
+			return offerCall();
+		}
 		if (!ctx) return;
-		if (msg.t === "voice") return startVoice(msg.seq, String(msg.sdp ?? ""), String(msg.attempt ?? ""));
+		if (msg.t === "voice") {
+			const reason = typeof msg.call?.reason === "string" ? msg.call.reason : undefined;
+			const context = typeof msg.context === "string" ? msg.context : "";
+			return startVoice(msg.seq, String(msg.sdp ?? ""), String(msg.attempt ?? ""), liveInstructions(context, reason));
+		}
 		if (msg.t === "hangup") {
 			await hangUp(typeof msg.attempt === "string" ? msg.attempt : undefined).catch(() => {});
 			return reply(msg.seq, { ok: true });
@@ -687,7 +815,10 @@ export default function ternMobile(pi: Pi): void {
 		socket.onclose = () => {
 			ws = null;
 			watched = false;
+			callsOn = false;
 			void hangUp().catch(() => {});
+			void offerCall();
+			for (const c of [...calls.values()]) if (c.socket === socket) c.settle("failed", "lost the tern-awui server");
 			if (!shutdown) setTimeout(connect, RETRY_MS).unref?.();
 		};
 		socket.onerror = () => socket.close();
@@ -713,6 +844,7 @@ export default function ternMobile(pi: Pi): void {
 		live.sent = "";
 		if (!first) {
 			void hangUp().catch(() => {});
+			void offerCall();
 			return flush(true);
 		}
 		c.setInterval(() => flush(false), POLL_MS);
@@ -771,4 +903,65 @@ export default function ternMobile(pi: Pi): void {
 		void hangUp().catch(() => {});
 		ws?.close();
 	});
+
+	// `call_user`: registered inactive; the server's `calls` turns it on while a phone can ring. Its `when` is read as omp loads this.
+	const CALL_FILE = join(dirname(TOKEN_FILE), "call.json");
+	if (pi.registerTool && pi.typebox) {
+		const { Type } = pi.typebox;
+		callTool = true;
+		pi.registerTool({
+			name: "call_user",
+			label: "Call me",
+			defaultInactive: true,
+			description: [
+				"Phone the user: their Android phone rings like a real call, and when they answer, a voice call with this session starts.",
+				`When the user wants to be called (their own rule): ${callWhen(CALL_FILE)}`,
+				"Before calling, make sure the situation matches. The user will answer by saying hello; the voice call already knows your reason.",
+				"Outcomes: answered (the user picked up; a voice call is live), at_desk (the user is at the computer with this session in front of them), declined, missed (nobody answered in time), refused (the user's limits: one call at a time, a minimum gap between calls, a daily cap, or no phone set up), failed (the call couldn't be placed, or the server was lost), cancelled.",
+			].join("\n\n"),
+			parameters: Type.Object({ reason: Type.String({ description: "1–3 plain spoken sentences: what happened and what you need from the user." }) }),
+			// The server holds the limits; an approval prompt would block a call nobody is at the desk to approve.
+			loadMode: "essential",
+			approval: "read",
+			async execute(_toolCallId, params, signal) {
+				const { outcome, detail } = await placeCall(typeof params.reason === "string" ? params.reason.trim() : "", signal);
+				return { content: [{ type: "text", text: callResult(outcome, detail) }], details: { outcome, detail } };
+			},
+		});
+	}
+
+	/** Asks the server to ring the user's phone; resolves with how the call ended. */
+	async function placeCall(reason: string, signal: AbortSignal | undefined): Promise<{ outcome: string; detail: string }> {
+		const socket = ws;
+		if (!reason) return { outcome: "refused", detail: "the call needs a reason" };
+		if (socket?.readyState !== WebSocket.OPEN) return { outcome: "failed", detail: "not connected to the tern-awui server" };
+		if (signal?.aborted) return { outcome: "cancelled", detail: "the call was cancelled" };
+		const id = crypto.randomUUID();
+		const { promise, resolve } = Promise.withResolvers<{ outcome: string; detail: string }>();
+		const cancel = () => socket.readyState === WebSocket.OPEN && socket.send(JSON.stringify({ t: "call-cancel", id }));
+		// The server answers within the ring time; past that plus a margin it has lost the call. The
+		// ring time is the latest the server announced, which may change while this call waits.
+		const started = Date.now();
+		const expire = () => {
+			const left = started + (ringSeconds + 30) * 1000 - Date.now();
+			if (left > 0) return void (timer = setTimeout(expire, left));
+			cancel();
+			settle("failed", "the tern-awui server never said how the call ended");
+		};
+		let timer = setTimeout(expire, (ringSeconds + 30) * 1000);
+		const onAbort = () => {
+			cancel();
+			settle("cancelled", "the call was cancelled");
+		};
+		const settle = (outcome: string, detail: string) => {
+			if (!calls.delete(id)) return;
+			clearTimeout(timer);
+			signal?.removeEventListener("abort", onAbort);
+			resolve({ outcome, detail });
+		};
+		calls.set(id, { socket, settle });
+		signal?.addEventListener("abort", onAbort, { once: true });
+		socket.send(JSON.stringify({ t: "call", id, reason }));
+		return promise;
+	}
 }

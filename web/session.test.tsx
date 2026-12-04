@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import type { Item } from "./api";
 import { FakeEventSource, Net, item, live, settle, sleep, specDom, state } from "./fakes";
@@ -560,4 +560,112 @@ test("stretches: the pane's open ones show; once the pane stops reporting them t
   await emit("stretch", null);
   expect(closes()).toBe(1);
   expect(net.calls.filter((c) => c.url.endsWith("/stretch"))).toEqual([]);
+});
+
+const { useCallOnly } = await import("./voice");
+
+test("call-only: a call with no audio after 30 s is given up, and Close hands the phone back to the lock screen", async () => {
+  history.replaceState(null, "", "/?callonly=1#/b/5");
+  let closes = 0;
+  window.TernAwuiAndroid = { callState() {}, setSpeaker() {}, isSpeaker: () => false, unlock() {}, close: () => void closes++ };
+  jest.useFakeTimers();
+  try {
+    await act(() => render(<CallOnlyHost />, root));
+    await emit("state", state([item()]));
+    await emit("voice", { phase: "connecting", user: "", assistant: "", ended: false, error: "", attempt: "a1" });
+    expect(root.querySelector(".call-only-close")).toBeNull();
+    await act(() => void jest.advanceTimersByTime(30_000));
+    expect(root.querySelector(".call-only .error")!.textContent).toBe("The call didn't connect within 30 seconds");
+    await emit("voice", { phase: "connecting", user: "", assistant: "", ended: true, error: "", attempt: "a1" });
+    await click(".call-only-close");
+    expect(closes).toBe(1);
+  } finally {
+    jest.useRealTimers();
+    delete window.TernAwuiAndroid;
+    history.replaceState(null, "", "/#/b/5");
+  }
+});
+function CallOnlyHost() {
+  const block = useCallOnly();
+  return <Session block="5" callOnly={block !== null} />;
+}
+
+test("call-only: given up before omp reported voice, a later report doesn't start the answered call", async () => {
+  history.replaceState(null, "", "/?callonly=1&call=c1#/b/5");
+  window.TernAwuiAndroid = { callState() {}, setSpeaker() {}, isSpeaker: () => false };
+  jest.useFakeTimers();
+  try {
+    await act(() => render(<CallOnlyHost />, root));
+    await emit("state", state([item()]));
+    // An older Call app: no Open session or Close to offer.
+    expect(root.querySelector(".call-only-open")).toBeNull();
+    await act(() => void jest.advanceTimersByTime(30_000));
+    expect(location.search).toBe("?callonly=1");
+    await emit("draft", { live: true, text: "" });
+    await emit("state", state([item({ live: live({ caps: { voice: true } as NonNullable<Item["live"]>["caps"] }) })]));
+    expect(root.querySelector(".call-only .error")!.textContent).toBe("The call didn't connect within 30 seconds");
+    expect(root.querySelector(".call-only-close")).toBeNull();
+  } finally {
+    jest.useRealTimers();
+    delete window.TernAwuiAndroid;
+    history.replaceState(null, "", "/#/b/5");
+  }
+});
+
+test("answered over the lock screen: only the call shows until the phone unlocks, then the same screen opens in full", async () => {
+  history.replaceState(null, "", "/?callonly=1#/b/5");
+  // A browser has no lock screen: the parameter changes nothing there.
+  await act(() => render(<CallOnlyHost />, root));
+  expect(root.querySelector(".call-only")).toBeNull();
+  expect(root.querySelector(".composer")).not.toBeNull();
+  await act(() => render(null, root));
+
+  let unlocks = 0;
+  window.TernAwuiAndroid = {
+    callState() {},
+    setSpeaker() {},
+    isSpeaker: () => false,
+    unlock: () => {
+      unlocks++;
+      window.ternAwuiUnlocked?.();
+    },
+    close() {},
+  };
+  try {
+    await act(() => render(<CallOnlyHost />, root));
+    await emit("state", state([item()]));
+    await emit("voice", { phase: "listening", user: "Halló?", assistant: "The deploy is down.", ended: false, error: "", attempt: "a1" });
+    expect(root.querySelector(".session-title .title")!.textContent).toBe("Fix login");
+    expect(root.querySelector(".voice .voice-user")!.textContent).toContain("Halló?");
+    expect(root.querySelector(".voice-end")).not.toBeNull();
+    expect(root.querySelector(".composer")).toBeNull();
+    expect(root.querySelector(".back")).toBeNull();
+    expect(root.querySelectorAll("a[href]")).toHaveLength(0);
+    const streams = FakeEventSource.all.length;
+
+    await click(".call-only-open");
+    expect(unlocks).toBe(1);
+    expect(root.querySelector(".call-only")).toBeNull();
+    expect(root.querySelector(".composer")).not.toBeNull();
+    expect(root.querySelector(".voice .voice-user")!.textContent).toContain("Halló?");
+    expect(location.search).toBe("");
+    expect(location.hash).toBe("#/b/5");
+    // The same session screen: its stream, and the call it owns, go on.
+    expect(FakeEventSource.all).toHaveLength(streams);
+    // The full session follows its chat to the end again: what grows its bottom keeps the reader there.
+    const scroll = root.querySelector<HTMLElement>(".scroll")!;
+    Object.defineProperties(scroll, { scrollHeight: { configurable: true, value: 2000 }, clientHeight: { configurable: true, value: 400 } });
+    scroll.scrollTop = 0;
+    await act(async () => {
+      scroll.append(document.createElement("div"));
+      await settle();
+    });
+    expect(scroll.scrollTop).toBe(2000);
+    // The Call app leaving call-only again after the call is harmless.
+    await act(() => window.ternAwuiUnlocked?.());
+    expect(root.querySelector(".composer")).not.toBeNull();
+  } finally {
+    delete window.TernAwuiAndroid;
+    history.replaceState(null, "", "/#/b/5");
+  }
 });

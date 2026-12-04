@@ -165,7 +165,7 @@ ${readFileSync(command, "utf8")}
 describe("startup with damaged config files", () => {
   const s = new Sandbox();
   afterAll(() => s.close());
-  const config = `${s.home}/.config/tern-mobile`;
+  const config = `${s.home}/.config/tern-awui`;
   const subscription = (endpoint: string) => ({ endpoint, keys: { p256dh: "key", auth: "auth" } });
   const saved = () => JSON.parse(readFileSync(`${config}/push.json`, "utf8")).map((x: { endpoint: string }) => x.endpoint);
 
@@ -303,13 +303,13 @@ describe("web push", () => {
     try {
       ext.report({ status: "blocked" });
       await until(() => sent.length === 4, "four push attempts");
-      const vapid = JSON.parse(readFileSync(`${s.home}/.config/tern-mobile/vapid.json`, "utf8"));
+      const vapid = JSON.parse(readFileSync(`${s.home}/.config/tern-awui/vapid.json`, "utf8"));
       for (const push of sent) {
         expect(push.payload).toEqual({ title: "MOBILE: Build phone UI", body: "Needs you · Choose", block: "1", badge: 1 });
         expect(push.options).toMatchObject({ TTL: 900, urgency: "high", vapidDetails: { publicKey: vapid.publicKey, privateKey: vapid.privateKey } });
       }
       // 404/410: the browser dropped the subscription. Other failures may be temporary.
-      const saved = () => JSON.parse(readFileSync(`${s.home}/.config/tern-mobile/push.json`, "utf8")).map((x: { endpoint: string }) => x.endpoint);
+      const saved = () => JSON.parse(readFileSync(`${s.home}/.config/tern-awui/push.json`, "utf8")).map((x: { endpoint: string }) => x.endpoint);
       await until(() => saved().length === 2, "pruned subscriptions");
       expect(saved()).toEqual(["https://push.test/ok", "https://push.test/flaky"]);
       expect(errors).toHaveBeenCalledWith("push failed", 500);
@@ -372,7 +372,7 @@ test("a late push rejection cannot overwrite subscriptions saved by a restarted 
     delivery.reject({ statusCode: 410 });
     // The server attached its rejection handler before this one; it runs before this await resumes.
     await delivery.promise.catch(() => {});
-    expect(JSON.parse(readFileSync(`${s.home}/.config/tern-mobile/push.json`, "utf8"))).toEqual([replacement]);
+    expect(JSON.parse(readFileSync(`${s.home}/.config/tern-awui/push.json`, "utf8"))).toEqual([replacement]);
   } finally {
     delivery.resolve({});
     await s.close();
@@ -785,7 +785,7 @@ test("a stale push rejection cannot delete a replacement subscription at the sam
     await s.post("/api/push/subscribe", replacement);
     delivery.reject({ statusCode: 410 });
     await delivery.promise.catch(() => {});
-    expect(JSON.parse(readFileSync(`${s.home}/.config/tern-mobile/push.json`, "utf8"))).toEqual([replacement]);
+    expect(JSON.parse(readFileSync(`${s.home}/.config/tern-awui/push.json`, "utf8"))).toEqual([replacement]);
   } finally {
     delivery.resolve({});
     await s.close();

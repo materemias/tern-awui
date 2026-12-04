@@ -2,14 +2,20 @@ import { afterEach, beforeEach, describe, expect, test, setSystemTime, jest } fr
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import ternMobile, { bridgeSettings, BUILD, OMP_VERSION, PROTOCOL } from "./tern-mobile";
+import ternMobile, { bridgeSettings, BUILD, DEFAULT_CALL_WHEN, liveInstructions, OMP_VERSION, PROTOCOL } from "./tern-mobile";
 import { bridgeFixture, type Completion } from "./bridge-fixture";
 import { PROTOCOL as SERVER_PROTOCOL } from "../lib/bridge-state";
+import { DEFAULT_CALL_RULES } from "../lib/call-rules";
 import { buildId } from "../lib/extension-check";
+import { configDir } from "../lib/paths";
 
 type Model = { provider: string; id: string; name?: string; reasoning?: boolean; api?: string; contextWindow?: number; input?: string[]; cost?: { input: number; output: number } };
 type Handler = (...args: unknown[]) => unknown;
 type Command = { handler: (args: string, ctx: { navigateTree(id: string, options?: { summarize?: boolean }): Promise<{ cancelled: boolean }> }) => Promise<void> };
+type Tool = {
+	name: string; label: string; description: string; parameters: unknown; loadMode?: string; approval?: string; defaultInactive?: boolean;
+	execute(id: string, params: { reason?: unknown }, signal: AbortSignal | undefined): Promise<{ content: { type: string; text: string }[]; details?: unknown }>;
+};
 type SideTurn = { promptText: string; tools?: false; onTextDelta: (delta: string) => void };
 const reasoning: Model = { provider: "openai", id: "reasoner", reasoning: true, name: "Reasoner", contextWindow: 100000, input: ["text", "image"], cost: { input: 2, output: 8 } };
 // Bun has no omp pi-ai shim: fallback thinking works, but native levels discovery is absent; the fixture omp has no live mode.
@@ -27,9 +33,10 @@ afterEach(() => {
 	}
 });
 function advance(ms: number) { now += ms; setSystemTime(now); }
-/** `configDir`: no file override; the token sits in `$TERN_AWUI_CONFIG/bridge-token`. `factory`: another copy of the extension. */
-function fixture(options: { pane?: boolean; hasUI?: boolean; sub?: boolean; configDir?: boolean; factory?: typeof ternMobile } = {}) {
+/** `configDir`: no file override; the token sits in `$TERN_AWUI_CONFIG/bridge-token`. `factory`: another copy of the extension. `call`: call.json's text beside the token. `activeTools`: omp's get/setActiveTools. */
+function fixture(options: { pane?: boolean; hasUI?: boolean; sub?: boolean; configDir?: boolean; factory?: typeof ternMobile; call?: string; activeTools?: boolean } = {}) {
 	const bridge = bridgeFixture();
+	if (options.call !== undefined) writeFileSync(join(bridge.dir, "call.json"), options.call);
 	cleanup.push(() => bridge.close());
 	process.env.TERN_PANE = "test-pane";
 	if (options.pane === false) delete process.env.TERN_PANE;
@@ -55,6 +62,7 @@ function fixture(options: { pane?: boolean; hasUI?: boolean; sub?: boolean; conf
 		modelCalls: [] as Model[], thinkingCalls: [] as string[], tierCalls: [] as unknown[][], sends: [] as unknown[][], catalogKinds: [] as unknown[],
 		suggestions: { items: [{ value: "/help", label: "Help", extra: "provider field" }], prefix: "/" } as { items: Completion[]; prefix: string } | null,
 		completionCalls: [] as unknown[][], applyCalls: [] as unknown[][], ephemeralCalls: [] as SideTurn[],
+		active: ["read", "bash"], activeSets: 0, activeChanged: Promise.withResolvers<void>(), activeGate: null as Promise<void> | null,
 	};
 	const provider = {
 		async getSuggestions(...args: unknown[]) { state.completionCalls.push(args); return state.suggestions; },
@@ -81,9 +89,13 @@ function fixture(options: { pane?: boolean; hasUI?: boolean; sub?: boolean; conf
 		setInterval(callback: () => void, ms: number) { state.poll = callback; state.intervals.push(ms); },
 		runEphemeralTurn: async (options: SideTurn) => { state.ephemeralCalls.push(options); return { replyText: "side answer" }; },
 	};
+	const tools = new Map<string, Tool>();
 	const pi = {
 		on(event: string, handler: Handler) { handlers.set(event, handler); },
 		registerCommand(name: string, command: Command) { commands.set(name, command); },
+		registerTool(tool: Tool) { tools.set(tool.name, tool); },
+		// omp's TypeBox shim, as JSON schema.
+		typebox: { Type: { Object: (properties: Record<string, unknown>) => ({ type: "object", properties, required: Object.keys(properties) }), String: (o: object = {}) => ({ type: "string", ...o }) } },
 		async setModel(model: Model) { state.modelCalls.push(model); if (state.credentials) state.model = model; return state.credentials; },
 		getThinkingLevel: () => state.thinking,
 		setThinkingLevel(level: string) { state.thinkingCalls.push(level); state.thinking = level; },
@@ -91,12 +103,22 @@ function fixture(options: { pane?: boolean; hasUI?: boolean; sub?: boolean; conf
 		setServiceTier(family: string, tier: string | undefined) { state.tierCalls.push([family, tier]); if (tier) state.tiers[family] = tier; else delete state.tiers[family]; },
 		sendUserMessage(...args: unknown[]) { state.sends.push(args); },
 	};
+	if (options.activeTools) Object.assign(pi, {
+		getActiveTools: () => [...state.active],
+		async setActiveTools(names: string[]) {
+			await state.activeGate;
+			state.active = names;
+			state.activeSets++;
+			state.activeChanged.resolve();
+			state.activeChanged = Promise.withResolvers<void>();
+		},
+	});
 	// Event names determine handler argument types in omp; the recorder stores them uniformly.
 	const api = pi as unknown as Parameters<typeof ternMobile>[0];
 	(options.factory ?? ternMobile)(api);
 	cleanup.push(() => handlers.get("session_shutdown")?.({}, ctx));
 	return {
-		bridge, state, ctx, pi, handlers, commands, provider,
+		bridge, state, ctx, pi, handlers, commands, provider, tools,
 		emit(event: string, data: Record<string, unknown> = {}) { return handlers.get(event)?.(data, ctx); },
 		async start() { handlers.get("session_start")?.({}, ctx); return bridge.inbox.next((m) => m.t === "state"); },
 	};
@@ -104,9 +126,9 @@ function fixture(options: { pane?: boolean; hasUI?: boolean; sub?: boolean; conf
 
 describe("installed bridge discovery", () => {
 	test("uses the installed port and token path unless explicitly overridden", () => {
-		const home = mkdtempSync(join(tmpdir(), "tern-mobile-discovery-"));
+		const home = mkdtempSync(join(tmpdir(), "tern-awui-discovery-"));
 		cleanup.push(() => rmSync(home, { recursive: true, force: true }));
-		const dir = join(home, ".config", "tern-mobile");
+		const dir = join(home, ".config", "tern-awui");
 		mkdirSync(dir, { recursive: true });
 		const tokenFile = join(home, "relocated", "bridge-token");
 		writeFileSync(join(dir, "bridge.json"), JSON.stringify({ endpoint: "ws://127.0.0.1:4567/bridge", tokenFile }));
@@ -117,11 +139,33 @@ describe("installed bridge discovery", () => {
 		expect(bridgeSettings({ TERN_AWUI_CONFIG: "/explicit/config", TERN_AWUI_TOKEN_FILE: "/explicit/token" }, home).tokenFile).toBe("/explicit/token");
 	});
 
-	test("missing or malformed discovery preserves the defaults", () => {
-		const home = mkdtempSync(join(tmpdir(), "tern-mobile-discovery-"));
+	test("reads the pre-rename folder's discovery until it has been moved", () => {
+		const home = mkdtempSync(join(tmpdir(), "tern-awui-discovery-"));
 		cleanup.push(() => rmSync(home, { recursive: true, force: true }));
-		const dir = join(home, ".config", "tern-mobile");
-		mkdirSync(dir, { recursive: true });
+		const legacy = join(home, ".config", "tern-mobile");
+		mkdirSync(legacy, { recursive: true });
+		const tokenFile = join(legacy, "bridge-token");
+		writeFileSync(join(legacy, "bridge.json"), JSON.stringify({ endpoint: "ws://127.0.0.1:4567/bridge", tokenFile }));
+		expect(bridgeSettings({}, home)).toEqual({ url: "ws://127.0.0.1:4567/bridge", tokenFile });
+		const dir = join(home, ".config", "tern-awui");
+		mkdirSync(dir);
+		// Both folders (a conflict): the server's new folder and token, not the legacy discovery.
+		expect(bridgeSettings({}, home)).toEqual({ url: "ws://127.0.0.1:4380/bridge", tokenFile: join(configDir({}, home), "bridge-token") });
+		const moved = join(dir, "bridge-token");
+		writeFileSync(join(dir, "bridge.json"), JSON.stringify({ endpoint: "ws://127.0.0.1:4568/bridge", tokenFile: moved }));
+		expect(bridgeSettings({}, home)).toEqual({ url: "ws://127.0.0.1:4568/bridge", tokenFile: moved });
+	});
+
+	test("missing or malformed discovery preserves the defaults, in the server's config folder", () => {
+		const home = mkdtempSync(join(tmpdir(), "tern-awui-discovery-"));
+		cleanup.push(() => rmSync(home, { recursive: true, force: true }));
+		const legacy = join(home, ".config", "tern-mobile");
+		mkdirSync(legacy, { recursive: true });
+		expect(bridgeSettings({}, home).tokenFile).toBe(join(configDir({}, home), "bridge-token"));
+		expect(configDir({}, home)).toBe(legacy);
+		const dir = join(home, ".config", "tern-awui");
+		mkdirSync(dir);
+		expect(configDir({}, home)).toBe(dir);
 		const defaults = { url: "ws://127.0.0.1:4380/bridge", tokenFile: join(dir, "bridge-token") };
 		expect(bridgeSettings({}, home)).toEqual(defaults);
 		for (const value of ["not json", "null", "[]", JSON.stringify({ endpoint: "ws://remote.example/bridge", tokenFile: "/token" }), JSON.stringify({ endpoint: "ws://127.0.0.1:4567/bridge", tokenFile: "relative" }), JSON.stringify({ endpoint: "ws://user@127.0.0.1:4567/bridge", tokenFile: "/token" })]) {
@@ -224,6 +268,7 @@ describe("omp extension bridge contract", () => {
 
 	test("reports the build of the file omp loaded, as the server computes it, and the server's protocol", async () => {
 		expect(PROTOCOL).toBe(SERVER_PROTOCOL);
+		expect(DEFAULT_CALL_WHEN).toBe(DEFAULT_CALL_RULES.when);
 		expect(BUILD).toMatch(/^[0-9a-f]{16}$/);
 		expect(BUILD).toBe(buildId(readFileSync(join(import.meta.dir, "tern-mobile.ts"))));
 		// A copy that differs only in a comment, as a session started before a `git pull` runs it.
@@ -734,5 +779,158 @@ describe("omp extension bridge contract", () => {
 		expect((await f.bridge.inbox.next()).leaf).toBe("old-entry");
 		await f.commands.get("tern-mobile-rewind")!.handler("  ", ctx);
 		await f.bridge.inbox.next(); expect(calls).toHaveLength(1);
+	});
+});
+
+describe("call_user", () => {
+	const frame = (f: ReturnType<typeof fixture>) => f.bridge.inbox.next((m) => m.t === "call") as unknown as Promise<{ t: string; id: string; reason: string }>;
+	const after = "Do not retry right away; continue with what you can do, and leave a clear written summary.";
+
+	test("registered inactive even before the user set up calls; top-level, read-tier, and its description carries the user's rule", async () => {
+		const missing = fixture().tools.get("call_user")!;
+		expect(missing.defaultInactive).toBe(true);
+		expect(missing.description).toContain("production down");
+		const tool = fixture({ call: JSON.stringify({ when: "Only when prod burns." }) }).tools.get("call_user")!;
+		expect(tool).toMatchObject({ defaultInactive: true, loadMode: "essential", approval: "read", parameters: { type: "object", required: ["reason"] } });
+		expect(tool.description).toContain("Only when prod burns.");
+		expect(tool.description).toContain("Before calling, make sure the situation matches. The user will answer by saying hello; the voice call already knows your reason.");
+		for (const outcome of ["answered", "at_desk", "declined", "missed", "refused", "failed", "cancelled"]) expect(tool.description).toContain(outcome);
+		// An unreadable call.json reads as the default rule.
+		expect(fixture({ call: "not json" }).tools.get("call_user")?.description).toContain("production down");
+		// An omp without get/setActiveTools keeps it off; the bridge goes on working.
+		const old = fixture(); await old.start();
+		old.bridge.send({ t: "calls", on: true });
+		expect((await old.bridge.request({ t: "sync" })).sessionId).toBe("session-123");
+	});
+
+	test("offered while the server says a phone can ring; withdrawn when it can't or the server is lost", async () => {
+		const f = fixture({ activeTools: true }); await f.start();
+		const calls = async (on: boolean) => { f.bridge.send({ t: "calls", on }); await f.bridge.request({ t: "sync" }); };
+		await calls(false);
+		expect(f.state.activeSets).toBe(0);
+		await calls(true);
+		expect(f.state.active).toEqual(["read", "bash", "call_user"]);
+		await calls(true);
+		expect(f.state.activeSets).toBe(1);
+		await calls(false);
+		expect(f.state.active).toEqual(["read", "bash"]);
+		await calls(true);
+		const changed = f.state.activeChanged.promise;
+		f.bridge.connections[0].close();
+		await changed;
+		expect(f.state.active).toEqual(["read", "bash"]);
+	});
+
+	test("an on and an off while omp is still switching the first end on the server's last word", async () => {
+		const f = fixture({ activeTools: true }); await f.start();
+		const gate = Promise.withResolvers<void>();
+		f.state.activeGate = gate.promise;
+		f.bridge.send({ t: "calls", on: true });
+		f.bridge.send({ t: "calls", on: false });
+		await f.bridge.request({ t: "sync" });
+		const changed = f.state.activeChanged.promise;
+		gate.resolve();
+		await changed;
+		await f.state.activeChanged.promise;
+		expect(f.state.active).toEqual(["read", "bash"]);
+	});
+
+	test("asks the server to ring with the reason and tells the agent what each outcome means", async () => {
+		const f = fixture({ call: "{}" }); await f.start();
+		const tool = f.tools.get("call_user")!;
+		const answered = tool.execute("t1", { reason: "  Prod is down. I need your OK to roll back. " }, undefined);
+		const asked = await frame(f);
+		expect(asked).toMatchObject({ t: "call", reason: "Prod is down. I need your OK to roll back." });
+		f.bridge.send({ t: "call", id: asked.id, outcome: "answered", detail: "the user picked up" });
+		expect(await answered).toEqual({
+			content: [{ type: "text", text: "The user picked up. A voice call is live and already knows your reason. End your turn now with a short written summary of the situation; the user's spoken requests arrive as new messages." }],
+			details: { outcome: "answered", detail: "the user picked up" },
+		});
+		const refused = tool.execute("t2", { reason: "Again." }, undefined);
+		const second = await frame(f);
+		// Another call's outcome is not this one's.
+		f.bridge.send({ t: "call", id: "someone-else", outcome: "answered", detail: "" });
+		f.bridge.send({ t: "call", id: second.id, outcome: "refused", detail: "the last call was 2 minutes ago; calls need 30 minutes between them" });
+		expect((await refused).content[0].text).toBe(`Call refused: the last call was 2 minutes ago; calls need 30 minutes between them. ${after}`);
+		const desk = tool.execute("t3", { reason: "Prod is down." }, undefined);
+		const third = await frame(f);
+		f.bridge.send({ t: "call", id: third.id, outcome: "at_desk", detail: "the user is at the desk; the session is in front of them in Tern" });
+		expect((await desk).content[0].text).toBe("The user is at their desk and has this session in front of them in Tern. Don't call again; end your turn with a short written summary of the situation and what you need from them.");
+	});
+
+	test("without a reason or a server nothing rings; an abort cancels the ringing; a lost server fails the call", async () => {
+		const f = fixture({ call: "{}" });
+		const tool = f.tools.get("call_user")!;
+		expect((await tool.execute("t0", { reason: "Prod is down." }, undefined)).details).toEqual({ outcome: "failed", detail: "not connected to the tern-awui server" });
+		await f.start();
+		expect((await tool.execute("t1", { reason: "  " }, undefined)).details).toMatchObject({ outcome: "refused" });
+		const abort = new AbortController();
+		const cancelled = tool.execute("t2", { reason: "Prod is down." }, abort.signal);
+		const asked = await frame(f);
+		abort.abort();
+		expect((await cancelled).details).toEqual({ outcome: "cancelled", detail: "the call was cancelled" });
+		expect<unknown>(await f.bridge.inbox.next((m) => m.t === "call-cancel")).toEqual({ t: "call-cancel", id: asked.id });
+		const lost = tool.execute("t3", { reason: "Prod is down." }, undefined);
+		await frame(f);
+		f.bridge.connections[0].close();
+		expect((await lost).content[0].text).toBe(`Call failed: lost the tern-awui server. ${after}`);
+	});
+
+	test("a server that never says how the call ended: past the ring time and a margin, the call is cancelled and failed", async () => {
+		// The ring time is the server's (its last `calls`), not call.json's.
+		const f = fixture({ call: JSON.stringify({ ringSeconds: 120 }) }); await f.start();
+		f.bridge.send({ t: "calls", on: true, ringSeconds: 10 });
+		await f.bridge.request({ t: "sync" });
+		jest.useFakeTimers();
+		const result = f.tools.get("call_user")!.execute("t1", { reason: "Prod is down." }, undefined);
+		const asked = await frame(f);
+		// The user lengthened the ring while it rang: the deadline follows the latest ring time.
+		f.bridge.send({ t: "calls", on: true, ringSeconds: 20 });
+		await f.bridge.request({ t: "sync" });
+		jest.advanceTimersByTime(40_000);
+		jest.advanceTimersByTime(9_999);
+		expect(f.bridge.inbox.messages.some((m) => m.t === "call-cancel")).toBe(false);
+		jest.advanceTimersByTime(1);
+		expect<unknown>(await f.bridge.inbox.next((m) => m.t === "call-cancel")).toEqual({ t: "call-cancel", id: asked.id });
+		expect((await result).details).toEqual({ outcome: "failed", detail: "the tern-awui server never said how the call ended" });
+	});
+
+	test("a voice start gives omp's live mode the session's context and an answered call's reason; a plain one keeps omp's own", async () => {
+		const f = fixture();
+		const starts: { instructions?: string }[] = [];
+		Object.assign(f.ctx, {
+			async startLive(options: { sdpOffer: string; instructions?: string }) {
+				starts.push(options);
+				return { sdpAnswer: "answer", voice: "sol", stop: async () => {} };
+			},
+		});
+		await f.start();
+		const context = "User: Why is {{prod}} down?\nAssistant: The deploy broke the config.";
+		expect(await f.bridge.request({ t: "voice", sdp: "v=0 a", attempt: "a", context, call: { reason: "Prod is {{down}}" } })).toMatchObject({ sdp: "answer" });
+		await f.bridge.request({ t: "hangup" });
+		await f.bridge.request({ t: "voice", sdp: "v=0 b", attempt: "b", context });
+		await f.bridge.request({ t: "hangup" });
+		await f.bridge.request({ t: "voice", sdp: "v=0 c", attempt: "c" });
+		expect(starts[2].instructions).toBeUndefined();
+
+		const both = starts[0].instructions!;
+		// omp's own live instructions come first, with their placeholders; the session's text has its braces escaped.
+		expect(both).toStartWith("You: omp Live, realtime voice surface of one unified coding assistant for {{firstName}} (OS account: {{username}}).");
+		const sections = both.split("\n\n");
+		expect(sections.slice(-3)).toEqual([
+			"What this session has been working on (most recent last):\nUser: Why is \\{{prod}} down?\nAssistant: The deploy broke the config.",
+			"You placed this call to {{firstName}} yourself. Reason: Prod is \\{{down}}. When they answer, greet them briefly and say right away why you are calling, in the language they speak, then help them act on it.",
+			"For anything not covered here, delegate: the backend session holds the full history and can answer.\n",
+		]);
+		// The microphone button's call: the context without a call section.
+		const plain = starts[1].instructions!;
+		expect(plain).toContain("What this session has been working on (most recent last):\nUser: Why is \\{{prod}} down?");
+		expect(plain).not.toContain("You placed this call");
+		expect(plain).toEndWith("For anything not covered here, delegate: the backend session holds the full history and can answer.\n");
+		expect(liveInstructions("", "Prod is down!")).toContain("Reason: Prod is down! When they answer");
+		expect(liveInstructions("  ")).toBeNull();
+		// Handlebars reads `\\{{` as a backslash and a live mustache: a backslash before `{{` is cut off from the escape.
+		const escaped = liveInstructions("C:\\{{x}} and \\{{#if a}} and {{{{y}}")!.split("\n\n").at(-2);
+		expect(escaped).toBe("What this session has been working on (most recent last):\nC:\\\u200b\\{{x}} and \\\u200b\\{{#if a}} and \\{{\\{{y}}");
 	});
 });

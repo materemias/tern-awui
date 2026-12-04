@@ -835,3 +835,20 @@ export const VOICE = {
   /** An answer omp's live mode signals back; the demo's peer never connects anywhere. */
   sdp: "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=tern-awui demo\r\nt=0 0\r\n",
 };
+
+/**
+ * The agent's phone call (`call_user`) the demo holds: block 23 rang about prod. The Call app would
+ * fetch it and answer it; `?call=demo-call#/b/23` answers it in the page and starts its voice call,
+ * and `?call=demo-call&callonly=1#/b/23` shows it as answered on a locked phone (demo-install.ts).
+ */
+export const PHONE_CALL = {
+  id: "demo-call",
+  block: "23",
+  reason: "Production is dropping requests: four workers can't keep up with this morning's traffic. I need your OK to raise them to eight.",
+  ringSeconds: 45,
+  hello: "Halló?",
+  spoken: "Hi, it's omp about api-server. Production is dropping requests because four workers can't keep up. May I raise them to eight?",
+};
+
+/** What google-services.json would give the Call app; no Firebase project is behind it. */
+export const FIREBASE = { projectId: "tern-awui-demo", appId: "1:000000000000:android:0000000000000000", apiKey: "demo-key", senderId: "000000000000" };

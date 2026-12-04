@@ -5,6 +5,33 @@
 ### Breaking
 
 - Waiting finds Sterna: relink its Tern plugin or set `STERNA_WAITING`.
+- Config lives in `~/.config/tern-awui`, moved there by itself: run `/restart` in omp sessions.
+
+### Features
+
+- An omp agent can ring your Android phone in an emergency, set up as `docs/phone-calls.md` says.
+- Answer an agent's call on the lock screen: only the call shows until **Open session**.
+- Releases carry the signed tern-awui+ APK.
+- The app icon is an ink-wash tern head, in the browser, the PWA and the tern-awui+ app.
+- Voice calls from the phone know what the session has been working on.
+- A ringing call can be muted, or sent to Tern on the desktop with **I'm at my desk**.
+- A short beep says when a voice call is listening, in the earpiece with an updated tern-awui+ app.
+
+### Fixes
+
+- Subagents lists only real subagents, not omp's file-edit log.
+- The call you just hung up stays yours: the bar never shows it "on another device" while it ends.
+- A hang-up that doesn't reach the server shows the still-live call again, with its Hang up.
+- If the config folder can't be moved or is a dotfiles link, it stays in `~/.config/tern-mobile`.
+- A voice call starts even when the browser refuses audio for its ready beep.
+
+### Docs
+
+- The workflow film shows today's approval card and Waiting popup.
+- The README screenshots show the current app.
+- The phone film shows the current app, with About in the dock and the confirmation of an answer.
+- A shorter README, with calls from the agent explained and set up in `docs/phone-calls.md`.
+- A short film shows a real call from an agent, from the ring to the voice's reason.
 
 ## 0.14.2 (2026-11-25)
 

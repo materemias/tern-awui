@@ -10,7 +10,7 @@ import { takeShare, useShareChanges } from "./share";
 import type { Draft } from "./hooks";
 import { EFFORT_LABEL, ModelSheet, TIER_LABEL } from "./models";
 import { BtwHistorySheet } from "./btw-history";
-import { MicIcon, useVoiceCall, VoiceBar } from "./voice";
+import { liveVoice, MicIcon, VoiceBar, type SessionCall } from "./voice";
 
 type DraftWrite = { text: string; expectedSessionId?: string; expectedText?: string };
 
@@ -64,6 +64,7 @@ export function Composer({
   raw,
   btw,
   voice = null,
+  call,
   setBtw,
   context = null,
 }: {
@@ -76,6 +77,8 @@ export function Composer({
   btw: Btw | null;
   /** The pane's voice call as omp reports it (stream `voice` event). */
   voice?: Voice | null;
+  /** The session's voice call (`useSessionCall`): the mic button and voice bar drive it. */
+  call: SessionCall;
   setBtw: (b: Btw | null) => void;
   /** The context gauge, from the stream's `context` event; none without one. */
   context?: ContextUse | null;
@@ -130,9 +133,7 @@ export function Composer({
   const hintList = useRef<HTMLDivElement>(null);
   /** A picked suggestion is being applied in omp. */
   const picking = useRef(false);
-  const call = useVoiceCall(block, voice, setError);
-  // Only an omp that reports it: an extension from before caps (null) has no voice calls either.
-  const voiceable = live && item?.live?.caps?.voice === true;
+  const voiceable = call.voiceable;
 
   // omp's own autocomplete while the phone types a /command, /skill:… or @path token.
   const completable = can(item?.live, "complete");
@@ -559,9 +560,15 @@ export function Composer({
           ))}
         </div>
       )}
-      {error && (
-        <div class="error" onClick={() => setError(null)}>
-          {error}
+      {(error ?? call.error) && (
+        <div
+          class="error"
+          onClick={() => {
+            setError(null);
+            call.setError(null);
+          }}
+        >
+          {error ?? call.error}
         </div>
       )}
       {btw && (
@@ -670,7 +677,7 @@ export function Composer({
               type="button"
               class={`icon-btn voice-btn${call.state !== "idle" ? " on" : ""}`}
               // Starting, or another device's call runs here (the server takes one call per session).
-              disabled={call.state === "starting" || (call.state === "idle" && !!voice && !voice.ended)}
+              disabled={call.state === "starting" || (call.state === "idle" && !!liveVoice(voice, call))}
               onClick={() => (call.state === "idle" ? void call.start() : call.hangup())}
               aria-label={call.state === "idle" ? "Talk to omp" : "Hang up"}
               title="Voice call (omp live mode)"

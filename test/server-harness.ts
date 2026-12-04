@@ -49,9 +49,9 @@ export class Sandbox {
   streams: Events[] = [];
 
   constructor() {
-    for (const rel of ["bin", "alpha", "beta", ".config/tern-mobile", ".omp/agent/sessions/project", ".omp/agent/blobs", ".local/state/tern/notes"])
+    for (const rel of ["bin", "alpha", "beta", ".config/tern-awui", ".omp/agent/sessions/project", ".omp/agent/blobs", ".local/state/tern/notes"])
       mkdirSync(`${this.home}/${rel}`, { recursive: true });
-    writeFileSync(`${this.home}/.config/tern-mobile/bridge-token`, this.token);
+    writeFileSync(`${this.home}/.config/tern-awui/bridge-token`, this.token);
     writeFileSync(`${this.home}/.omp/agent/blobs/${HASH}`, "image-bytes");
     writeFileSync(`${this.home}/.local/state/tern/notes/abc.md`, "# Note\n");
     this.prompt = this.transcript.user("Fix the build", 1000);
@@ -116,6 +116,8 @@ EOF
   dist?: string;
   /** Delivers Web Push for an in-process server; web-push (the network) when unset. */
   sendNotification?: ServerOptions["sendNotification"];
+  /** Sends FCM messages for an in-process server; FCM (the network) when unset. */
+  sendFcm?: ServerOptions["sendFcm"];
   /** How long after a usage limit's reset an in-process server sends a scheduled continue; its own default when unset. */
   continueAfterMs?: number;
   /** The in-process server, while it runs. */
@@ -129,7 +131,7 @@ EOF
 
   async start(extraEnv: Record<string, string> = {}) {
     if (this.subprocess || this.server !== DEFAULT_SERVER) return this.spawn(extraEnv);
-    this.handle = startServer({ env: this.env({ TERN_AWUI_PORT: "0", ...extraEnv }), home: this.home, dist: this.dist, sendNotification: this.sendNotification, continueAfterMs: this.continueAfterMs });
+    this.handle = startServer({ env: this.env({ TERN_AWUI_PORT: "0", ...extraEnv }), home: this.home, dist: this.dist, sendNotification: this.sendNotification, sendFcm: this.sendFcm, continueAfterMs: this.continueAfterMs });
     this.base = `http://127.0.0.1:${this.handle.port}`;
   }
 
@@ -202,7 +204,7 @@ export class Extension {
     this.ws.onmessage = (event) => {
       const msg = obj(JSON.parse(String(event.data)));
       this.inbox.push(msg);
-      if (this.silent || msg.t === "watch") return;
+      if (this.silent || msg.t === "watch" || msg.t === "calls") return;
       const reply = (data: Message) => this.send({ t: "reply", seq: msg.seq, ...data });
       if (this.refuse[str(msg.t)]) return reply({ error: this.refuse[str(msg.t)] });
       if (msg.t === "models") return reply({ models: [{ p: "test", id: "fast", name: "Fast", ctx: 200000, r: false, in: 0, out: 0, img: false }] });

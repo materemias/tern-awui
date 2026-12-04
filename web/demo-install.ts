@@ -24,7 +24,7 @@ if (location.hash.length <= 1) history.replaceState(null, "", "#/b/23");
 // screenshot and link, as Android's share sheet would hand them over.
 setShareLoader(async (id) => {
   if (id !== "demo") return null;
-  const image = await (await realFetch("icon-v2-180.png")).blob();
+  const image = await (await realFetch("icon-v3-180.png")).blob();
   return { text: shareText("Build failing on main", "CI log: https://example.com/ci/1234", "https://example.com/ci/1234"), images: [image] };
 });
 
@@ -74,6 +74,9 @@ Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: w
 Object.defineProperty(window, "PushManager", { configurable: true, value: class DemoPushManager {} });
 Object.defineProperty(window, "Notification", { configurable: true, value: DemoNotification });
 
+/** How long the demo's realtime session takes to come up after the peer connects. */
+const SESSION_START_MS = 1000;
+
 /**
  * The voice call's microphone and WebRTC peer. DemoServer scripts the call, so the app's real call
  * code runs against a silent stream and a peer that pretends to connect: no permission prompt,
@@ -85,9 +88,14 @@ class DemoPeer extends EventTarget {
   localDescription: RTCSessionDescriptionInit | null = null;
   ontrack: ((e: RTCTrackEvent) => void) | null = null;
   onconnectionstatechange: (() => void) | null = null;
+  /**
+   * `oai-events`: it opens with the call; what the page tells the voice model goes nowhere. A moment
+   * later the realtime session reports itself on it, as OpenAI's does, and the page beeps.
+   */
+  private channel = { onopen: null as (() => void) | null, onmessage: null as ((e: { data: string }) => void) | null, send() {} };
   addTrack() {}
   createDataChannel() {
-    return new EventTarget();
+    return this.channel;
   }
   async createOffer(): Promise<RTCSessionDescriptionInit> {
     return { type: "offer", sdp: "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=tern-awui demo\r\nt=0 0\r\n" };
@@ -97,6 +105,10 @@ class DemoPeer extends EventTarget {
   }
   async setRemoteDescription() {
     this.connectionState = "connected";
+    queueMicrotask(() => this.channel.onopen?.());
+    setTimeout(() => {
+      if (this.connectionState === "connected") this.channel.onmessage?.({ data: JSON.stringify({ type: "session.started", session: { id: "demo" } }) });
+    }, SESSION_START_MS);
   }
   close() {
     this.connectionState = "closed";
@@ -104,3 +116,19 @@ class DemoPeer extends EventTarget {
 }
 window.RTCPeerConnection = DemoPeer as unknown as typeof RTCPeerConnection;
 Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia: async () => new MediaStream() } });
+
+/**
+ * `?call=demo-call&callonly=1#/b/23`: the page as the Call app opens it after an answer on the lock
+ * screen. A stand-in bridge switches the loudspeaker, and unlocks (or closes) at once into the full
+ * session; on the phone, the fingerprint or PIN comes first, and Close puts the app back behind the lock screen.
+ */
+if (new URLSearchParams(location.search).get("callonly") === "1") {
+  let speaker = false;
+  window.TernAwuiAndroid = {
+    callState() {},
+    setSpeaker: (on) => void (speaker = on),
+    isSpeaker: () => speaker,
+    unlock: () => window.ternAwuiUnlocked?.(),
+    close: () => window.ternAwuiUnlocked?.(),
+  };
+}

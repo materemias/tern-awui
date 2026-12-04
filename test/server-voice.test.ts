@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
 import { Events, Extension, Sandbox, item, until } from "./server-harness";
+import { Transcript } from "./fixtures";
 import { obj } from "../lib/json";
 
 const s = new Sandbox();
@@ -31,8 +33,10 @@ test("the phone's offer reaches omp, the call's phase and lines stream to phones
   await events.open(s, "?block=1&view=chat");
   expect(await events.take("voice")).toBeNull();
 
-  expect(await (await s.action(1, "voice", offer)).json()).toEqual({ sdp: "v=0 answer to v=0 phone offer" });
-  expect(await extension.take("voice")).toMatchObject(offer);
+  // The phone gets the context too, for its own data channel to the voice model.
+  expect(await (await s.action(1, "voice", offer)).json()).toEqual({ sdp: "v=0 answer to v=0 phone offer", context: "User: Fix the build\nAssistant: Fixed\nUser: Which route?" });
+  // The voice model hears what the session has been doing: its prompts and final replies, oldest first.
+  expect(await extension.take("voice")).toMatchObject({ ...offer, context: "User: Fix the build\nAssistant: Fixed\nUser: Which route?" });
   extension.send({ t: "voice", phase: "listening" });
   extension.send({ t: "voice", role: "user", text: "list the files" });
   // The call carries the starting phone's attempt, so that phone knows it is its own.
@@ -71,6 +75,39 @@ test("while omp still signals, the call is already known: a second start is refu
   expect((await s.action(1, "voice", { ...offer, attempt: "phone-c" })).status).toBe(200);
   await s.post("/api/blocks/1/hangup", { attempt: "phone-c" });
   await events.take("voice", (d) => obj(d).ended === true);
+});
+
+test("a long session's context keeps its newest prompts and final replies, each cut short and without markdown or stretch markup", async () => {
+  const session = "long-session";
+  const t = new Transcript(session, `${s.home}/alpha`);
+  t.user("The very first prompt", 1000);
+  t.say("First reply", 1500);
+  const all = ["User: The very first prompt", "Assistant: First reply"];
+  for (let i = 1; i <= 8; i++) {
+    t.user(`Prompt ${i}\n\n${"x".repeat(1000)}`, 2000 + i * 100);
+    t.say(`Looking at step ${i}`, 2010 + i * 100);
+    // A stretch reads as its short form, snake_case stays, and an empty last message keeps the reply.
+    t.say(`**Done** with \`step_${i}\`: {{all green|every check passed after the retry}}`, 2020 + i * 100);
+    t.say(" ", 2030 + i * 100);
+    all.push(`User: Prompt ${i} ${"x".repeat(590)}…`, `Assistant: Done with step_${i}: all green`);
+  }
+  writeFileSync(`${s.home}/.omp/agent/sessions/project/date_${session}.jsonl`, t.text());
+  const other = new Extension(s, "4");
+  Object.assign(other.snapshot, { caps: { ...caps, voice: true }, sessionId: session, leaf: t.last });
+  await other.connect();
+  await until(async () => item(await s.state(), 4).agent, "bridged long session");
+
+  expect((await s.action(4, "voice", offer)).status).toBe(200);
+  const context = String((await other.take("voice")).context);
+  const lines = context.split("\n");
+  // The newest lines that fit 4000 characters; the next older one would not.
+  expect(lines.at(-1)).toBe("Assistant: Done with step_8: all green");
+  expect(lines).toEqual(all.slice(-lines.length));
+  expect(context.length).toBeLessThan(4000);
+  expect(context.length + all[all.length - lines.length - 1].length + 1).toBeGreaterThanOrEqual(4000);
+  expect(lines.every((line) => line.length <= "User: ".length + 600)).toBe(true);
+  await s.post("/api/blocks/4/hangup", { attempt: offer.attempt });
+  other.ws.close();
 });
 
 test("omp disconnecting mid-call ends it for the phones", async () => {

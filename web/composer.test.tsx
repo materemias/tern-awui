@@ -55,6 +55,7 @@ beforeEach(() => {
     draft: { live: true, text: "" },
     roles: [],
     btw: null,
+    call: { state: "idle", flowing: false, muted: false, hungUp: null, voiceable: false, error: null, toggleMute() {}, start: async () => {}, hangup() {}, setError() {}, cancelAnswer() {} },
     setBtw: (btw) => {
       props = { ...props, btw };
       render(<Composer {...props} />, root);

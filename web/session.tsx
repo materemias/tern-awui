@@ -1,7 +1,7 @@
 // An open session (chat, raw screen or note, with the composer) and its subagent screens.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { highlightFile } from "./highlight";
-import { post, postReply, type ApprovalView, type ChatEntry, type Item, type LimitView, type Run, type TodoPhase } from "./api";
+import { post, postReply, type ApprovalView, type ChatEntry, type Item, type LimitView, type Run, type TodoPhase, type Voice } from "./api";
 import { MAX_DENY_REASON } from "../lib/bridge-state";
 import { age, backStep, can, clock, elapsed, isNote, pickedTernSession, readPatch, routeHash, storedTernSession, swipeOrder, timeLeft, todoSummary, type Route } from "./lib";
 import { ANSWER_TAKEN_MS, AnsweredContext, Chat, Markdown, StretchContext, type AnsweredLine, type StretchSync } from "./chat";
@@ -15,8 +15,10 @@ import { Composer } from "./composer";
 import { goBack, origins, swipeTrail, useNow, useStream, useWide, type View } from "./hooks";
 import { SwipeNav, type Siblings } from "./swipe";
 import { rowOf, WaitBar } from "./waiting";
+import { liveVoice, useSessionCall, VoiceBar, type SessionCall } from "./voice";
 
-export function Session({ block }: { block: string }) {
+/** `callOnly`: the phone is still locked after answering an agent's call there; only the call shows. */
+export function Session({ block, callOnly = false }: { block: string; callOnly?: boolean }) {
   const [view, setView] = useState<View>("chat");
   // The server answers a chat request for a non-omp block with its screen.
   const { state, waiting, chat, live, queued, run, context, btw, setBtw, screen, draft, doc, online, stretch, voice, approval, limit } = useStream(block, view);
@@ -55,6 +57,8 @@ export function Session({ block }: { block: string }) {
   // Its waits in Sterna, shown above the composer as Tern's status line shows them.
   const waitRow = item ? rowOf(waiting, items, item) : null;
   const isOmp = !!item?.agent;
+  // Here, not in the composer: the call outlives call-only mode, which has no composer.
+  const call = useSessionCall(block, voice, draft?.live === true && item?.live?.caps?.voice === true);
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const glide = useRef<Glide | null>(null);
@@ -96,7 +100,7 @@ export function Session({ block }: { block: string }) {
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el && pinned.current) el.scrollTop = el.scrollHeight;
-  }, [chat, live, queued, screen, view]);
+  }, [chat, live, queued, screen, view, callOnly]);
   // Output arriving while the reader is scrolled up lights the jump button's dot; reaching the end
   // clears it. Only growth counts: a reconnect's same snapshot, the live text clearing or a rewind
   // bring nothing new.
@@ -114,7 +118,8 @@ export function Session({ block }: { block: string }) {
   }, [atEnd]);
   // Anything else that grows the bottom (the working row, subagent jobs, images loading, an
   // answer card) keeps a reader at the bottom there too: each child's size is watched, and the
-  // watch follows children coming and going. A prompt jump in flight is left to finish.
+  // watch follows children coming and going. A prompt jump in flight is left to finish. Call-only
+  // mode has no chat: the watch starts once it ends.
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
@@ -138,7 +143,7 @@ export function Session({ block }: { block: string }) {
       sizes.disconnect();
       children.disconnect();
     };
-  }, []);
+  }, [callOnly]);
 
   const shownState = item?.status ?? undefined;
   const working = shownState === "working";
@@ -159,6 +164,7 @@ export function Session({ block }: { block: string }) {
       index: order.findIndex((i) => i.block === block),
     };
   };
+  if (callOnly) return <CallOnly block={block} item={item} voice={voice} call={call} />;
   return (
     <SwipeNav siblings={siblings}>
     <div class="screen">
@@ -327,6 +333,7 @@ export function Session({ block }: { block: string }) {
           roles={state?.roles ?? []}
           btw={btw}
           voice={voice}
+          call={call}
           setBtw={setBtw}
           raw={isOmp ? { on: view === "screen", toggle: () => setView(view === "screen" ? "chat" : "screen") } : undefined}
           context={context}
@@ -347,6 +354,66 @@ function SessionLabel({ item }: { item: Item }) {
         <span class="muted small">{item.project}</span>
       </div>
     </>
+  );
+}
+
+/**
+ * Call-only mode (`callOnlyBlock`): over the lock screen the session shows its title and its call,
+ * and nothing that navigates. Open session asks the Call app to unlock the phone; the full session
+ * then replaces this view and the call goes on. A call that has no audio within CALL_ONLY_START_MS
+ * (no voice-capable session, or omp stuck connecting) is given up; an ended or failed call offers
+ * Close, which puts the Call app back behind the lock screen.
+ */
+function CallOnly({ block, item, voice, call }: { block: string; item: Item | undefined; voice: Voice | null; call: SessionCall }) {
+  // Before the call starts it is on its way; once it ran, idle means it ended.
+  const ran = useRef(false);
+  if (call.state !== "idle") ran.current = true;
+  const running = call.state !== "idle" || !!liveVoice(voice, call);
+  const flowed = useRef(false);
+  if (call.flowing) flowed.current = true;
+  const latest = useRef(call);
+  latest.current = call;
+  useEffect(() => {
+    if (flowed.current) return;
+    const timer = setTimeout(() => {
+      const c = latest.current;
+      if (c.error || (ran.current && c.state === "idle")) return;
+      c.cancelAnswer();
+      if (c.state !== "idle") c.hangup();
+      c.setError(`The call didn't connect within ${CALL_ONLY_START_MS / 1000} seconds`);
+    }, CALL_ONLY_START_MS);
+    return () => clearTimeout(timer);
+  }, [flowed.current]);
+  const over = !running && (ran.current || !!call.error);
+  const bridge = window.TernAwuiAndroid;
+  return (
+    <div class="screen call-only">
+      <header class="bar session-bar">
+        <div class="session-title">{item ? <Title item={item} /> : <div class="row-title">{block}</div>}</div>
+      </header>
+      <div class="call-only-body">
+        {call.error && <div class="error">{call.error}</div>}
+        {!running && !call.error && <div class="empty">{ran.current ? "The call has ended." : "Connecting the call…"}</div>}
+        <VoiceBar voice={voice} call={call} />
+        {typeof bridge?.unlock === "function" && (
+          <button type="button" class="primary call-only-open" onClick={() => bridge.unlock?.()}>
+            Open session
+          </button>
+        )}
+        {over && typeof bridge?.close === "function" && (
+          <button
+            type="button"
+            class="call-only-close"
+            onClick={() => {
+              call.cancelAnswer();
+              bridge.close?.();
+            }}
+          >
+            Close
+          </button>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -476,6 +543,8 @@ const BODY_ARGS: Record<string, true> = { command: true, code: true, content: tr
 
 /** How long the line confirming an answer stays above the composer. */
 const ANSWERED_MS = 4000;
+/** How long call-only mode waits for an answered call's audio before giving up. */
+const CALL_ONLY_START_MS = 30_000;
 
 /**
  * omp's tool approval dialog: which tool, why omp asks, and exactly what the call does, then Deny
