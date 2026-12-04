@@ -87,8 +87,8 @@ These run on the desktop beside Tern and omp. tern-awui picks up omp-stretch and
 - **[CodexBar AgentView](https://github.com/materemias/codexbar-agentview).** Set a session aside in Tern with a sentence about what it waits for, and code watches the wait. The phone's **Waiting** strip counts what is back on you, and **Done**, **Snooze 1d** and notes go straight back to it.
 
   ```sh
-  git clone https://github.com/materemias/codexbar-agentview
-  cd codexbar-agentview && tern plugin link tern
+  git clone https://github.com/materemias/sterna
+  cd sterna && tern plugin link tern
   ```
 
 - **[omp-compact](https://github.com/arksdev/omp-compact).** Folds omp's tool log in the Tern pane to one line per action. tern-awui does the same on its own: each tool run is one short line, and a finished turn folds them behind `Worked … · N tools`, so the pane and the phone read alike.
@@ -127,7 +127,7 @@ Install tern-awui (https://github.com/materemias/tern-awui) on this machine.
 
 Never use Tailscale Funnel, port forwarding or a public tunnel.
 At the end, remind me to run /restart in omp sessions that were already running.
-Then ask whether I also want omp-stretch, CodexBar AgentView or omp-compact
+Then ask whether I also want omp-stretch, Sterna or omp-compact
 (the "Works best with" section) and install the ones I pick, following their READMEs.
 ```
 
@@ -199,5 +199,5 @@ What it does protect against, and why, is in [how it works](docs/architecture.md
 
 - [How it works](docs/architecture.md): every feature in detail, the extension's protocol, configuration, build and tests.
 - [CHANGELOG](CHANGELOG.md)
-- [CodexBar AgentView](https://github.com/materemias/codexbar-agentview): the desktop-side counterpart, with usage and agent counts in Tern's status line.
+- [Sterna](https://github.com/materemias/sterna): the desktop-side counterpart, with usage and agent counts in Tern's status line.
 - License: [MIT](LICENSE). The bundled Nerd Font symbols are SIL OFL 1.1 ([license](assets/LICENSE-nerd-fonts-symbols)).

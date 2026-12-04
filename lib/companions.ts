@@ -10,7 +10,7 @@ import { locateWaitingCli } from "./waiting";
 
 type Env = Record<string, string | undefined>;
 
-export const COMPANION_IDS = ["omp-stretch", "codexbar-agentview", "omp-compact"] as const;
+export const COMPANION_IDS = ["omp-stretch", "sterna", "omp-compact"] as const;
 export type CompanionId = (typeof COMPANION_IDS)[number];
 /** What `/api/companions` answers per project: no paths, nothing else from the desktop. */
 export type Companion = { id: CompanionId; installed: boolean };
@@ -75,7 +75,7 @@ const inFolder = (entries: string[], folder: string) => entries.some((e) => new 
 
 /**
  * Each companion, installed or not found. omp-stretch and omp-compact count once omp has them as a
- * plugin or an extension path that exists; AgentView counts when the Waiting list can find its CLI
+ * plugin or an extension path that exists; Sterna counts when the Waiting list can find its CLI
  * (the same lookup as `lib/waiting.ts`), since that is what the app uses of it.
  */
 export async function companions(env: Env, home: string): Promise<Companion[]> {
@@ -84,7 +84,7 @@ export async function companions(env: Env, home: string): Promise<Companion[]> {
   const [stretch, compact] = await Promise.all([ompPlugin(plugins, "omp-stretch@omp-stretch", "omp-stretch"), ompPlugin(plugins, "omp-compact@arksdev", "omp-compact")]);
   const installed: Record<CompanionId, boolean> = {
     "omp-stretch": stretch || inFolder(entries, "omp-stretch"),
-    "codexbar-agentview": locateWaitingCli(env, home) !== null,
+    "sterna": locateWaitingCli(env, home) !== null,
     "omp-compact": compact || inFolder(entries, "omp-compact"),
   };
   return COMPANION_IDS.map((id) => ({ id, installed: installed[id] }));

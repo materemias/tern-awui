@@ -353,7 +353,7 @@ export class DemoServer {
     for (const sink of this.sinks) sink.send("state", state);
   }
 
-  /** To every stream, as the server sends AgentView's view: the list's popup and a session's status line. */
+  /** To every stream, as the server sends Sterna's view: the list's popup and a session's status line. */
   private emitWaiting() {
     const view = this.waiting.view(this.clock.now());
     for (const sink of this.sinks) sink.send("waiting", view);

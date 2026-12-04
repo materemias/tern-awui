@@ -412,8 +412,8 @@ function serverRoutes(): string[] {
   // Single GET routes under a block, and the blob route.
   for (const m of SERVER.matchAll(/\/\^\\\/api\\\/blocks\\\/\(\\d\+\)\\\/([a-z-]+)\$\//g)) routes.add(`GET /api/blocks/<n>/${m[1]}`);
   if (SERVER.includes("/^\\/api\\/blob\\/")) routes.add("GET /api/blob/<hash>");
-  // AgentView's actions, routed by template.
-  if (!SERVER.includes("path === `/api/waiting/${action}`")) throw new Error("server.ts routes AgentView's actions another way");
+  // Sterna's actions, routed by template.
+  if (!SERVER.includes("path === `/api/waiting/${action}`")) throw new Error("server.ts routes Sterna's actions another way");
   for (const a of WAITING_ACTIONS) routes.add(`POST /api/waiting/${a}`);
   return [...routes];
 }

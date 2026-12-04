@@ -1,6 +1,6 @@
-// The Waiting popup: sessions set aside in CodexBar AgentView, grouped by who holds the next step.
+// The Waiting popup: sessions set aside in Sterna, grouped by who holds the next step.
 // Its list says in one line where each stands; a tap opens the session in full, with its actions at
-// the bottom. It shows what `codexbar_waiting.py` reports and sends the taps back to it through the
+// the bottom. It shows what `sterna_waiting.py` reports and sends the taps back to it through the
 // server. Its way in is the strip under the list's filter (an hourglass on the rail).
 import { useEffect, useRef, useState } from "preact/hooks";
 import { launchAgent, post, type Item, type Waiting, type WaitingRow } from "./api";
@@ -696,7 +696,7 @@ export function WaitingPopup({ waiting, card = null, items, onClose }: { waiting
             )}
             <div class="sheet-list wait-list">
               {!waiting && <div class="empty">Connecting…</div>}
-              {waiting && !waiting.available && <div class="empty">Waiting needs CodexBar AgentView on the desktop.</div>}
+              {waiting && !waiting.available && <div class="empty">Waiting needs Sterna on the desktop.</div>}
               {waiting?.available && waiting.error && <div class="wait-error">Couldn't refresh the list ({waiting.error}).</div>}
               {waiting?.available && !rows.length && !waiting.error && <div class="empty">Nothing is set aside. Ctrl+Alt+B in Tern sets a session aside.</div>}
               {card !== null && waiting?.available && !open && <div class="empty">That session isn't set aside any more.</div>}

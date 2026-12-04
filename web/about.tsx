@@ -18,10 +18,10 @@ export const COMPANION_INFO: Record<CompanionId, Info> = {
     install: "https://github.com/materemias/omp-stretch#install",
     benefit: "Replies open at their gist. Tap a phrase for the detail, here and in the Tern pane at once; ✦ asks for more.",
   },
-  "codexbar-agentview": {
-    name: "CodexBar AgentView",
-    repo: "https://github.com/materemias/codexbar-agentview",
-    install: "https://github.com/materemias/codexbar-agentview#install",
+  "sterna": {
+    name: "Sterna",
+    repo: "https://github.com/materemias/sterna",
+    install: "https://github.com/materemias/sterna#install",
     benefit: "Sessions you set aside in Tern show under Waiting, with Done, Snooze and a notification when one is back on you.",
   },
   "omp-compact": {

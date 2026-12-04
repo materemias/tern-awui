@@ -29,8 +29,8 @@ else:
 
 describe("with the CLI", () => {
   const s = new Sandbox();
-  const stateDir = `${s.home}/state/codexbar-agentview`;
-  const cli = `${s.home}/fake/codexbar_waiting.py`;
+  const stateDir = `${s.home}/state/sterna`;
+  const cli = `${s.home}/fake/sterna_waiting.py`;
   const sent: { payload: Record<string, unknown>; options: RequestOptions }[] = [];
   let agent: Extension;
   const setView = (v: unknown) => writeFileSync(`${s.home}/fake/view.json`, JSON.stringify(v));
@@ -53,7 +53,7 @@ describe("with the CLI", () => {
     s.sendNotification = async (_sub: PushSubscription, payload: string, options: RequestOptions) => {
       sent.push({ payload: JSON.parse(payload), options });
     };
-    await s.start({ CODEXBAR_WAITING: cli, XDG_STATE_HOME: `${s.home}/state` });
+    await s.start({ STERNA_WAITING: cli, XDG_STATE_HOME: `${s.home}/state` });
     expect((await s.post("/api/push/subscribe", { endpoint: "https://push.test/a", keys: { p256dh: "k", auth: "a" } })).status).toBe(200);
     agent = new Extension(s);
     await agent.connect();
@@ -212,8 +212,8 @@ test("the script is found through the linked Tern plugin", async () => {
     const scripts = `${s.home}/checkout/contents/scripts`;
     mkdirSync(scripts, { recursive: true });
     mkdirSync(`${s.home}/.config/tern/plugins`, { recursive: true });
-    writeFileSync(`${s.home}/.config/tern/plugins/codexbar-agentview.path`, `${s.home}/checkout/tern\n`);
-    writeFileSync(`${scripts}/codexbar_waiting.py`, `import json; print(json.dumps({"ok": True, "sessions": [], "panes": [], "counts": {"on_me": 0}}))\n`);
+    writeFileSync(`${s.home}/.config/tern/plugins/sterna.path`, `${s.home}/checkout/tern\n`);
+    writeFileSync(`${scripts}/sterna_waiting.py`, `import json; print(json.dumps({"ok": True, "sessions": [], "panes": [], "counts": {"on_me": 0}}))\n`);
     await s.start();
     expect(await (await s.get("/api/waiting")).json()).toEqual({ available: true, onMe: 0, rows: [] });
   } finally {

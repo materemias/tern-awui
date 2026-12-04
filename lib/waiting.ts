@@ -1,4 +1,4 @@
-// The server's side of CodexBar AgentView's waits: finds `codexbar_waiting.py`, keeps the view it
+// The server's side of Sterna's waits: finds `sterna_waiting.py`, keeps the view it
 // reports, refreshed when the CLI rewrites waiting_view.json, and runs the phone's actions. The CLI
 // is the only writer of its state and holds every rule; lib/waiting-view.ts reads what it prints.
 import { statSync, watch, existsSync, readFileSync, type FSWatcher } from "node:fs";
@@ -20,16 +20,16 @@ const RETRY_MS = 60_000;
 const HEALTH_STEP_MS = 5 * 60_000;
 
 /**
- * `$CODEXBAR_WAITING`, else the script beside the Tern plugin of a CodexBar AgentView checkout
- * (`~/.config/tern/plugins/codexbar-agentview.path` holds `<checkout>/tern`). Null without either:
+ * `$STERNA_WAITING`, else the script beside the Tern plugin of a Sterna checkout
+ * (`~/.config/tern/plugins/sterna.path` holds `<checkout>/tern`). Null without either:
  * the feature is off.
  */
 export function locateWaitingCli(env: Env, home: string): string | null {
-  if (env.CODEXBAR_WAITING) return existsSync(env.CODEXBAR_WAITING) ? resolve(env.CODEXBAR_WAITING) : null;
+  if (env.STERNA_WAITING) return existsSync(env.STERNA_WAITING) ? resolve(env.STERNA_WAITING) : null;
   try {
-    const plugin = readFileSync(join(home, ".config", "tern", "plugins", "codexbar-agentview.path"), "utf8").trim();
+    const plugin = readFileSync(join(home, ".config", "tern", "plugins", "sterna.path"), "utf8").trim();
     if (!isAbsolute(plugin)) return null;
-    const cli = resolve(plugin, "..", "contents", "scripts", "codexbar_waiting.py");
+    const cli = resolve(plugin, "..", "contents", "scripts", "sterna_waiting.py");
     return existsSync(cli) ? cli : null;
   } catch {
     return null;
@@ -39,7 +39,7 @@ export function locateWaitingCli(env: Env, home: string): string | null {
 /** The file the CLI rewrites on every change, in its own state folder (state_paths.py). */
 export function waitingViewFile(env: Env, home: string): string {
   const state = env.XDG_STATE_HOME && isAbsolute(env.XDG_STATE_HOME) ? env.XDG_STATE_HOME : join(home, ".local", "state");
-  return join(state, "codexbar-agentview", "waiting_view.json");
+  return join(state, "sterna", "waiting_view.json");
 }
 
 /** The file's identity and size; "" when it is missing or can't be looked at (a folder it can't enter). */
@@ -125,11 +125,11 @@ export class WaitingWatch {
   /** Runs one of the phone's actions; ids are checked against the current view first. */
   async act(action: WaitingAction, body: Obj): Promise<{ status: number; body: Obj }> {
     const view = await this.view();
-    if (!view.available || !this.cli) return { status: 409, body: { error: "CodexBar AgentView isn't installed" } };
+    if (!view.available || !this.cli) return { status: 409, body: { error: "Sterna isn't installed" } };
     const argv = waitingArgs(action, body, view.rows);
     if (!Array.isArray(argv)) return { status: argv.status, body: { error: argv.error } };
     const reply = answer(await this.options.run([this.cli, ...argv]));
-    if (reply.ok !== true) return { status: 502, body: { error: str(reply.error, "codexbar_waiting.py gave no answer") } };
+    if (reply.ok !== true) return { status: 502, body: { error: str(reply.error, "sterna_waiting.py gave no answer") } };
     const next = parseView(reply.view);
     if (!next) void this.refresh();
     else if (!this.stopped) {
@@ -202,7 +202,7 @@ export class WaitingWatch {
       this.failedAt = Date.now();
       // The last health stays: without it a close would look safe while nothing checks the waits.
       const last = this.held.available ? { onMe: this.held.onMe, rows: this.held.rows, ...(this.held.health && { health: this.held.health }) } : { onMe: 0, rows: [] };
-      return this.hold({ available: true, ...last, error: "codexbar_waiting.py list gave no answer" });
+      return this.hold({ available: true, ...last, error: "sterna_waiting.py list gave no answer" });
     }
     const { keys, fresh } = newlyOnMe(view.rows, this.known);
     this.known = keys;

@@ -1,4 +1,4 @@
-// CodexBar AgentView's waits as `codexbar_waiting.py` reports them: the parse at the CLI's edge and
+// Sterna's waits as `sterna_waiting.py` reports them: the parse at the CLI's edge and
 // the little the app does with them. Which wait fired, what a row says and how a session is sorted
 // are the CLI's; the view's fields are shown as they come. Shared by the server and the web app; no
 // Node imports here.
@@ -13,7 +13,7 @@ export type Ball = (typeof BALLS)[number];
 const OUTCOMES = ["fulfilled", "attention", "overdue"] as const;
 /** What happened to a wait on the user: it came, it needs a look, or its time passed. */
 export type Outcome = (typeof OUTCOMES)[number];
-/** The mark each outcome leads with, as AgentView draws it. */
+/** The mark each outcome leads with, as Sterna draws it. */
 const OUTCOME_MARK: Record<Outcome, string> = { fulfilled: "✅", attention: "⚠️", overdue: "⏰" };
 
 export type Wait = {
@@ -37,7 +37,7 @@ export type Wait = {
   due: number;
   /** It runs a prompt when it fires. */
   hasPrompt: boolean;
-  /** Snooze 1d takes it: it is on the user, as AgentView's `snoozable` says. */
+  /** Snooze 1d takes it: it is on the user, as Sterna's `snoozable` says. */
   snoozable: boolean;
 };
 
@@ -129,7 +129,7 @@ export type WaitingRow = {
 
 /** No `health` from an older CLI, which writes none. */
 export type WaitingView = { onMe: number; rows: WaitingRow[]; health?: Health };
-/** What the app gets: nothing without CodexBar AgentView, else the last good view and any failure to refresh it. */
+/** What the app gets: nothing without Sterna, else the last good view and any failure to refresh it. */
 export type Waiting = { available: false } | (WaitingView & { available: true; error?: string });
 
 const pick = <T extends string>(list: readonly T[], value: unknown): T | null => list.find((v) => v === value) ?? null;
@@ -279,7 +279,7 @@ export function parseView(value: unknown): WaitingView | null {
   return { onMe: num(obj(v.counts).on_me), rows: [...v.sessions.flatMap(sessionRow), ...arr(v.panes).flatMap(paneRow)], ...(h && { health: h }) };
 }
 
-/** A tick older than this means nothing checks the waits, as AgentView's "Waits not checked since" says. */
+/** A tick older than this means nothing checks the waits, as Sterna's "Waits not checked since" says. */
 const TICK_STALE_MS = 15 * 60_000;
 const UNCHECKED: Close = { verdict: "park", reason: "unchecked", text: "park only: nothing checks waits" };
 
@@ -299,7 +299,7 @@ export function rowId(row: WaitingRow): string {
 }
 
 /**
- * The wait Snooze 1d pushes, as AgentView picks it: of those on the user that `snooze` takes
+ * The wait Snooze 1d pushes, as Sterna picks it: of those on the user that `snooze` takes
  * (`snoozable`), the earliest due. None: nothing on the user to push.
  */
 export function snoozeTarget(row: WaitingRow): Wait | undefined {

@@ -1,6 +1,6 @@
 // The demo's sample data (see demo-backend.ts): three projects with omp sessions in every state, a
 // shell, a file and parked panes, spread over three Tern sessions; closed sessions of omp, Claude
-// Code and Codex; and CodexBar AgentView's waits. Times are relative to `now`, so the list reads
+// Code and Codex; and Sterna's waits. Times are relative to `now`, so the list reads
 // "2m ago" whenever it is opened.
 import type { Agent, ApprovalView, Ask, BtwHistoryRecord, CatalogModel, ChangedFile, ChatEntry, Closed, Item, Job, LimitView, Live, Role, StretchState, Subagent, TernSession, WaitingRow } from "./api";
 import type { Wait } from "../lib/waiting-view";
@@ -32,7 +32,7 @@ export const HOME = "/home/you";
 /** The About window's companions (lib/companions.ts reads them on a desktop): the demo has all of them installed. */
 export const COMPANIONS: Companion[] = [
   { id: "omp-stretch", installed: true },
-  { id: "codexbar-agentview", installed: true },
+  { id: "sterna", installed: true },
   { id: "omp-compact", installed: true },
 ];
 export const MODEL = "anthropic/claude-opus-4-5";
@@ -652,7 +652,7 @@ export function demoClosed(now: number): DemoClosed[] {
   ];
 }
 
-/** CodexBar AgentView's sessions set aside, one per group; demo-waiting.ts derives their threads. */
+/** Sterna's sessions set aside, one per group; demo-waiting.ts derives their threads. */
 export function demoWaiting(now: number): WaitingRow[] {
   const t = (minutesAgo: number) => now - minutesAgo * MIN;
   const wait = (w: Partial<Wait> & Pick<Wait, "id" | "kind" | "label" | "ball">): Wait => ({

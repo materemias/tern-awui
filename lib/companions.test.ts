@@ -25,7 +25,7 @@ describe("companions", () => {
   test("nothing installed: every companion, not found, in the About window's order", async () => {
     expect(await companions({}, home())).toEqual([
       { id: "omp-stretch", installed: false },
-      { id: "codexbar-agentview", installed: false },
+      { id: "sterna", installed: false },
       { id: "omp-compact", installed: false },
     ]);
   });
@@ -72,12 +72,12 @@ describe("companions", () => {
     expect(await installed({}, h)).toEqual([]);
   });
 
-  test("AgentView counts when Waiting finds its CLI, through $CODEXBAR_WAITING or the Tern plugin's link", async () => {
+  test("Sterna counts when Waiting finds its CLI, through $STERNA_WAITING or the Tern plugin's link", async () => {
     const h = home();
-    const checkout = join(h, "codexbar-agentview");
-    put(join(checkout, "contents", "scripts", "codexbar_waiting.py"));
-    put(join(h, ".config", "tern", "plugins", "codexbar-agentview.path"), `${join(checkout, "tern")}\n`);
-    expect(await installed({}, h)).toEqual(["codexbar-agentview"]);
-    expect(await installed({ CODEXBAR_WAITING: join(h, "missing.py") }, h)).toEqual([]);
+    const checkout = join(h, "sterna");
+    put(join(checkout, "contents", "scripts", "sterna_waiting.py"));
+    put(join(h, ".config", "tern", "plugins", "sterna.path"), `${join(checkout, "tern")}\n`);
+    expect(await installed({}, h)).toEqual(["sterna"]);
+    expect(await installed({ STERNA_WAITING: join(h, "missing.py") }, h)).toEqual([]);
   });
 });

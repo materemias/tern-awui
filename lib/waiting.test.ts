@@ -27,19 +27,19 @@ function linked(dir: string): string {
   const checkout = join(dir, "checkout");
   mkdirSync(join(checkout, "contents", "scripts"), { recursive: true });
   mkdirSync(join(dir, ".config", "tern", "plugins"), { recursive: true });
-  const cli = join(checkout, "contents", "scripts", "codexbar_waiting.py");
+  const cli = join(checkout, "contents", "scripts", "sterna_waiting.py");
   writeFileSync(cli, "");
-  writeFileSync(join(dir, ".config", "tern", "plugins", "codexbar-agentview.path"), `${join(checkout, "tern")}\n`);
+  writeFileSync(join(dir, ".config", "tern", "plugins", "sterna.path"), `${join(checkout, "tern")}\n`);
   return cli;
 }
 
 describe("locateWaitingCli", () => {
-  test("CODEXBAR_WAITING names the script", () => {
+  test("STERNA_WAITING names the script", () => {
     const dir = home();
     const cli = join(dir, "cli.py");
     writeFileSync(cli, "");
-    expect(locateWaitingCli({ CODEXBAR_WAITING: cli }, dir)).toBe(cli);
-    expect(locateWaitingCli({ CODEXBAR_WAITING: join(dir, "gone.py") }, dir)).toBeNull();
+    expect(locateWaitingCli({ STERNA_WAITING: cli }, dir)).toBe(cli);
+    expect(locateWaitingCli({ STERNA_WAITING: join(dir, "gone.py") }, dir)).toBeNull();
   });
 
   test("else the script beside the linked Tern plugin", () => {
@@ -51,24 +51,24 @@ describe("locateWaitingCli", () => {
     expect(locateWaitingCli({}, dir)).toBeNull();
   });
 
-  test("a set CODEXBAR_WAITING that is gone doesn't fall through to the plugin", () => {
+  test("a set STERNA_WAITING that is gone doesn't fall through to the plugin", () => {
     const dir = home();
     linked(dir);
-    expect(locateWaitingCli({ CODEXBAR_WAITING: join(dir, "gone.py") }, dir)).toBeNull();
+    expect(locateWaitingCli({ STERNA_WAITING: join(dir, "gone.py") }, dir)).toBeNull();
   });
 
   test("a relative path in the link file counts as none", () => {
     const dir = home();
     linked(dir);
-    writeFileSync(join(dir, ".config", "tern", "plugins", "codexbar-agentview.path"), "checkout/tern\n");
+    writeFileSync(join(dir, ".config", "tern", "plugins", "sterna.path"), "checkout/tern\n");
     expect(locateWaitingCli({}, dir)).toBeNull();
   });
 });
 
 test("waitingViewFile follows the CLI's state folder", () => {
-  expect(waitingViewFile({}, "/h")).toBe("/h/.local/state/codexbar-agentview/waiting_view.json");
-  expect(waitingViewFile({ XDG_STATE_HOME: "/s" }, "/h")).toBe("/s/codexbar-agentview/waiting_view.json");
-  expect(waitingViewFile({ XDG_STATE_HOME: "relative" }, "/h")).toBe("/h/.local/state/codexbar-agentview/waiting_view.json");
+  expect(waitingViewFile({}, "/h")).toBe("/h/.local/state/sterna/waiting_view.json");
+  expect(waitingViewFile({ XDG_STATE_HOME: "/s" }, "/h")).toBe("/s/sterna/waiting_view.json");
+  expect(waitingViewFile({ XDG_STATE_HOME: "relative" }, "/h")).toBe("/h/.local/state/sterna/waiting_view.json");
 });
 
 const session = (id: string, ball = "on_machine") => ({ session_id: id, title: id, ball, line: "", waits: [{ id: "w1", ball, summary: `about ${id}` }] });
@@ -87,7 +87,7 @@ async function flush() {
 function setup(first: string | null = listing(), folder = true, retryMs = 0) {
   const dir = home();
   const cli = linked(dir);
-  const file = join(dir, "state", "codexbar-agentview", "waiting_view.json");
+  const file = join(dir, "state", "sterna", "waiting_view.json");
   if (folder) rewrite(file);
   const t = {
     file,
@@ -195,7 +195,7 @@ describe("WaitingWatch", () => {
     t.out = "not json";
     rewrite(t.file);
     await watch.check();
-    expect(await watch.view()).toMatchObject({ available: true, error: "codexbar_waiting.py list gave no answer", rows: [{ session: "a" }] });
+    expect(await watch.view()).toMatchObject({ available: true, error: "sterna_waiting.py list gave no answer", rows: [{ session: "a" }] });
     t.out = listing(session("a"));
     await watch.check();
     expect(watch.key).not.toContain("error");
@@ -227,7 +227,7 @@ describe("WaitingWatch", () => {
     t.out = "not json";
     rewrite(t.file);
     await watch.check();
-    expect(await watch.view()).toMatchObject({ error: "codexbar_waiting.py list gave no answer", health: { checkedAt: Date.parse(health.checked_at), failed: false } });
+    expect(await watch.view()).toMatchObject({ error: "sterna_waiting.py list gave no answer", health: { checkedAt: Date.parse(health.checked_at), failed: false } });
   });
 
   test("a tick that only moves the health clock within a step is no change", async () => {
@@ -247,7 +247,7 @@ describe("WaitingWatch", () => {
 
   test("a first list that fails still counts as available, with nothing to show", async () => {
     const { watch } = setup(null);
-    expect(await watch.view()).toMatchObject({ available: true, rows: [], onMe: 0, error: "codexbar_waiting.py list gave no answer" });
+    expect(await watch.view()).toMatchObject({ available: true, rows: [], onMe: 0, error: "sterna_waiting.py list gave no answer" });
   });
 
   test("what newly waits on the user is announced once", async () => {
@@ -315,7 +315,7 @@ describe("WaitingWatch", () => {
       t.answer = JSON.stringify({ ok: false, error: "that wait has no due time" });
       expect(await watch.act("snooze", { session: "a", wait: "w1" })).toEqual({ status: 502, body: { error: "that wait has no due time" } });
       t.answer = null;
-      expect(await watch.act("stop", { session: "a", wait: "w1" })).toEqual({ status: 502, body: { error: "codexbar_waiting.py gave no answer" } });
+      expect(await watch.act("stop", { session: "a", wait: "w1" })).toEqual({ status: 502, body: { error: "sterna_waiting.py gave no answer" } });
     });
 
     test("an answer without a view lists again", async () => {
@@ -347,7 +347,7 @@ describe("WaitingWatch", () => {
       const dir = home();
       const watch = new WaitingWatch({ env: {}, home: dir, run: async () => null, changed: () => {}, onMe: () => {} });
       watches.push(watch);
-      expect(await watch.act("stop", { session: "a", wait: "w1" })).toEqual({ status: 409, body: { error: "CodexBar AgentView isn't installed" } });
+      expect(await watch.act("stop", { session: "a", wait: "w1" })).toEqual({ status: 409, body: { error: "Sterna isn't installed" } });
     });
   });
 });

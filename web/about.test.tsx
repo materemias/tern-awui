@@ -33,15 +33,15 @@ const status = (id: string) => root.querySelector(`.about-companion[data-id="${i
 
 describe("About", () => {
   test("shows the version and repository, then each companion with its status and install link", async () => {
-    net.reply = () => Response.json({ companions: [{ id: "omp-stretch", installed: true }, { id: "codexbar-agentview", installed: false }, { id: "omp-compact", installed: true }] });
+    net.reply = () => Response.json({ companions: [{ id: "omp-stretch", installed: true }, { id: "sterna", installed: false }, { id: "omp-compact", installed: true }] });
     await mount();
     expect(net.calls.map((c) => c.url)).toEqual(["/api/companions"]);
     expect(root.querySelector(".about-version")?.textContent).toBe(pkg.version);
     expect(root.querySelector<HTMLAnchorElement>(".about-app a")?.href).toBe("https://github.com/materemias/tern-awui");
-    expect([...root.querySelectorAll(".about-companion")].map((li) => li.getAttribute("data-id"))).toEqual(["omp-stretch", "codexbar-agentview", "omp-compact"]);
+    expect([...root.querySelectorAll(".about-companion")].map((li) => li.getAttribute("data-id"))).toEqual(["omp-stretch", "sterna", "omp-compact"]);
     expect(status("omp-stretch")?.textContent).toBe("Installed");
-    expect(status("codexbar-agentview")?.textContent).toBe("Not found");
-    expect(status("codexbar-agentview")?.getAttribute("title")).toBe("Not found on the desktop");
+    expect(status("sterna")?.textContent).toBe("Not found");
+    expect(status("sterna")?.getAttribute("title")).toBe("Not found on the desktop");
     const install = [...root.querySelectorAll<HTMLAnchorElement>(".about-install")];
     expect(install.map((a) => a.href)).toEqual(Object.values(COMPANION_INFO).map((c) => c.install));
     // Every link and button says what it does on hover.

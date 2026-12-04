@@ -19,7 +19,7 @@ let alerts: string[];
 let closed: number;
 const original = { EventSource: globalThis.EventSource, alert: globalThis.alert, confirm: globalThis.confirm };
 
-/** A wait as `codexbar_waiting.py list` prints it. */
+/** A wait as `sterna_waiting.py list` prints it. */
 const wait = (id: string, ball = "on_machine", over: Record<string, unknown> = {}) => ({
   id, kind: "pr", label: `Label ${id}`, summary: `Summary ${id}`, state: "waiting", ball, overdue: false, outcome: null,
   reason: null, created_at: "2026-11-03T14:10:00Z", due_at: null, has_prompt: true, repeat: null, mark: "⏳ ", ...over,
@@ -342,7 +342,7 @@ describe("the list", () => {
     await mount(null);
     expect(root.textContent).toContain("Connecting…");
     await mount({ available: false });
-    expect(root.textContent).toContain("needs CodexBar AgentView");
+    expect(root.textContent).toContain("needs Sterna");
     await mount(view());
     expect(root.textContent).toContain("Nothing is set aside.");
     expect(root.querySelector('button[aria-label="Filter"]')).toBeNull();
@@ -484,7 +484,7 @@ describe("a session in full", () => {
     expect(detail(".wd-facts")?.textContent).toContain("Runs outside Tern");
   });
 
-  test("Snooze 1d pushes the wait AgentView picks; the On you block shows what came, and Seen closes it", async () => {
+  test("Snooze 1d pushes the wait Sterna picks; the On you block shows what came, and Seen closes it", async () => {
     const onYou = [{ id: "w2", label: "Review", mark: "⚠️", text: "ran, take a look", report: "Fixed the flaky test" }];
     await mount(view(session("a", { ball: "on_me", on_you: onYou, stoppable: 2, waits: [wait("w1", "on_machine", { due_at: "2026-11-20T10:00:00Z" }), wait("w2", "on_me", { snoozable: true })] })), [block7], "a");
     expect(detail(".wd-onyou")?.textContent).toContain("Review: ran, take a lookFixed the flaky test");

@@ -97,7 +97,7 @@ describe("parseView", () => {
 describe("snoozeTarget", () => {
   const row = (...waits: unknown[]) => rows([session("a", { waits })])[0];
 
-  test("only what AgentView marks snoozable, the earliest due first", () => {
+  test("only what Sterna marks snoozable, the earliest due first", () => {
     const late = wait("w1", "on_me", { snoozable: true, due_at: "2026-11-20T10:00:00Z" });
     const soon = wait("w2", "on_me", { snoozable: true, due_at: "2026-11-13T10:00:00Z" });
     expect(snoozeTarget(row(late, soon))?.id).toBe("w2");

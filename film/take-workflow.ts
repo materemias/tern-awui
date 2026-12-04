@@ -2,8 +2,8 @@
 // tern-mobile extension in a real Tern window (not filmed), a real tern-awui server and the app in
 // a headless Chromium phone, answered by fake-model.ts from script-workflow.ts. One omp edits a
 // file in a folder its config restricts, so the edit waits on an approval, which the phone gives.
-// Then the Waiting strip and popup, fed by film/codexbar_waiting.py standing in for CodexBar
-// AgentView's CLI: a session on you is marked seen, another snoozed. compose.py renders the timeline.
+// Then the Waiting strip and popup, fed by film/sterna_waiting.py standing in for
+// Sterna's CLI: a session on you is marked seen, another snoozed. compose.py renders the timeline.
 //   bun film/take-workflow.ts [WORK]   (default /tmp/tern-awui-film-workflow)
 import { join } from "node:path";
 import { until } from "../test/server-harness";
@@ -18,7 +18,7 @@ const rig = await setUp({
   folders: [...SESSIONS].reverse().map((s) => ({ name: s.project, files: s.files })),
   // A restricted folder asks in every approval mode; yolo leaves everything else alone.
   ompConfig: `tools:\n  approvalMode: yolo\n  restrictedFolders:\n    - "~/${RESTRICTED}"\n`,
-  serverEnv: (home) => ({ CODEXBAR_WAITING: join(import.meta.dir, "codexbar_waiting.py"), XDG_STATE_HOME: join(home, ".local/state") }),
+  serverEnv: (home) => ({ STERNA_WAITING: join(import.meta.dir, "sterna_waiting.py"), XDG_STATE_HOME: join(home, ".local/state") }),
 });
 
 /** Stops the shooting loops if the take fails midway, before the browsers close under them. */

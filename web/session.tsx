@@ -52,7 +52,7 @@ export function Session({ block }: { block: string }) {
   );
   const items = state?.projects.flatMap((p) => p.items) ?? [];
   const item = items.find((i) => i.block === block);
-  // Its waits in CodexBar AgentView, shown above the composer as Tern's status line shows them.
+  // Its waits in Sterna, shown above the composer as Tern's status line shows them.
   const waitRow = item ? rowOf(waiting, items, item) : null;
   const isOmp = !!item?.agent;
   const scroller = useRef<HTMLDivElement>(null);

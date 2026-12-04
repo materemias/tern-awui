@@ -1,5 +1,5 @@
-// The demo's CodexBar AgentView: the sessions set aside (demo-fixtures.ts) and what the Waiting
-// popup's taps do to them, standing in for `codexbar_waiting.py`. Requests are checked as the
+// The demo's Sterna: the sessions set aside (demo-fixtures.ts) and what the Waiting
+// popup's taps do to them, standing in for `sterna_waiting.py`. Requests are checked as the
 // server checks them (waitingArgs); a row's group, threads and counts follow from its waits.
 import type { Waiting, WaitingRow } from "./api";
 import { GROUPS, waitingArgs, type WaitingAction } from "../lib/waiting-view";

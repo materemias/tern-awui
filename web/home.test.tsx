@@ -533,7 +533,7 @@ describe("Home", () => {
     await next();
     expect(title()).toBe("Everything at a glance");
     expect(counter()).toBe("3/11");
-    // No Waiting strip and no bell here (no AgentView, no push support): both pass on, uncounted.
+    // No Waiting strip and no bell here (no Sterna, no push support): both pass on, uncounted.
     await next();
     await act(() => sleep(OPTIONAL_WAIT_MS + 100));
     expect(title()).toBe("Start or resume a session");

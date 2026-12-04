@@ -72,7 +72,7 @@ const MAX_SDP = 64 * 1024;
 const DONE_SETTLE_MS = 3000;
 /** `TERN_AWUI_PROJECTS` gets this long to print its folders. */
 const PROJECTS_TIMEOUT_MS = 5000;
-/** `codexbar_waiting.py` takes its lock before it answers; a `tick` holds it only briefly. */
+/** `sterna_waiting.py` takes its lock before it answers; a `tick` holds it only briefly. */
 const WAITING_TIMEOUT_MS = 10_000;
 /** Longest prompt or draft the API takes (characters). */
 const MAX_TEXT = 1_000_000;
@@ -960,7 +960,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     void waiting.check(stateWatchers.size > 0).catch((error) => console.error("waiting check failed", error));
   }, SAFETY_MS);
 
-  /** CodexBar AgentView's waits; off without it. Every stream carries them, and it pushes what newly waits on the user. */
+  /** Sterna's waits; off without it. Every stream carries them, and it pushes what newly waits on the user. */
   const waiting = new WaitingWatch({
     env,
     home: HOME,

@@ -1,14 +1,14 @@
-# The workflow film's stand-in for CodexBar AgentView's `codexbar_waiting.py`: four set-aside
+# The workflow film's stand-in for Sterna's `sterna_waiting.py`: four set-aside
 # sessions, one on you, and the commands the phone sends (`list`, `mark-seen`, `snooze`, `seen`),
 # answered as the real CLI does: one JSON object on stdout, with the new view after a change, which
 # is also written to waiting_view.json in its state folder. The take points the server at it with
-# CODEXBAR_WAITING. Standard library only; the server runs it with `python3`.
+# STERNA_WAITING. Standard library only; the server runs it with `python3`.
 import json
 import os
 import sys
 from datetime import datetime, timedelta, timezone
 
-STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "codexbar-agentview")
+STATE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "sterna")
 ROWS = os.path.join(STATE, "film_rows.json")
 VIEW = os.path.join(STATE, "waiting_view.json")
 NOW = datetime.now(timezone.utc)
