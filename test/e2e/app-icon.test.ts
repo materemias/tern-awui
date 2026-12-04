@@ -34,30 +34,31 @@ describe.skipIf(!CHROMIUM)("installed app artwork", () => {
           context.drawImage(image, 0, 0);
           const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
           let minAlpha = 255;
-          let light = 0;
-          let maxLightRadius = 0;
+          let ink = 0;
+          let maxInkRadius = 0;
           for (let i = 0; i < pixels.length; i += 4) {
             const alpha = pixels[i + 3]!;
             minAlpha = Math.min(minAlpha, alpha);
-            // Count only the mark, not the dark tile or transparent corners.
-            if (alpha < 240 || Math.max(pixels[i]!, pixels[i + 1]!, pixels[i + 2]!) < 80) continue;
-            light++;
+            // Count only the drawing (black cap and eye, orange-red bill), not the cream paper or transparent corners.
+            const [r, g, b] = [pixels[i]!, pixels[i + 1]!, pixels[i + 2]!];
+            if (alpha < 240 || (Math.max(r, g, b) >= 160 && r - b < 100)) continue;
+            ink++;
             const x = (i / 4) % canvas.width;
             const y = Math.floor(i / 4 / canvas.width);
-            maxLightRadius = Math.max(maxLightRadius, Math.hypot(x + 0.5 - canvas.width / 2, y + 0.5 - canvas.height / 2) / canvas.width);
+            maxInkRadius = Math.max(maxInkRadius, Math.hypot(x + 0.5 - canvas.width / 2, y + 0.5 - canvas.height / 2) / canvas.width);
           }
           return { ...entry, width: image.naturalWidth, height: image.naturalHeight, minAlpha,
-            lightFraction: light / (canvas.width * canvas.height), maxLightRadius };
+            inkFraction: ink / (canvas.width * canvas.height), maxInkRadius };
         }));
       });
       for (const icon of icons) {
         expect(icon.width).toBe(icon.size);
         expect(icon.height).toBe(icon.size);
-        expect(icon.lightFraction).toBeGreaterThan(0.02);
-        expect(icon.lightFraction).toBeLessThan(0.15);
+        expect(icon.inkFraction).toBeGreaterThan(0.02);
+        expect(icon.inkFraction).toBeLessThan(0.3);
         if (icon.purpose === "maskable") {
           expect(icon.minAlpha).toBe(255);
-          expect(icon.maxLightRadius).toBeLessThanOrEqual(0.4);
+          expect(icon.maxInkRadius).toBeLessThanOrEqual(0.4);
         } else {
           expect(icon.minAlpha).toBe(0);
         }

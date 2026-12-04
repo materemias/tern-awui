@@ -27,7 +27,7 @@ try {
   }
 
   for (const f of ["index.html", "style.css", "manifest.webmanifest", "sw.js"]) copyFileSync(join(root, "web", f), join(staging, f));
-  for (const f of ["icon-v2-32.png", "icon-v2-180.png", "icon-v2-192.png", "icon-v2-512.png", "icon-v2-maskable-512.png", "symbols.woff2"]) copyFileSync(join(root, "assets", f), join(staging, f));
+  for (const f of ["icon-v3-32.png", "icon-v3-180.png", "icon-v3-192.png", "icon-v3-512.png", "icon-v3-maskable-512.png", "symbols.woff2"]) copyFileSync(join(root, "assets", f), join(staging, f));
   // Hashed with the placeholder in place, so an unchanged rebuild keeps its id and reloads nothing.
   const files = readdirSync(staging).sort();
   const hash = createHash("sha256");

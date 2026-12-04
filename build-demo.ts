@@ -58,7 +58,7 @@ try {
   const css = swap(readFileSync(join(root, "web", "style.css"), "utf8"), 'url("/symbols.woff2")', 'url("symbols.woff2")', "style.css");
   writeFileSync(join(staging, "style.css"), css);
   copyFileSync(join(root, "web", "demo.css"), join(staging, "demo.css"));
-  for (const f of ["icon-v2-32.png", "icon-v2-180.png", "symbols.woff2"]) copyFileSync(join(root, "assets", f), join(staging, f));
+  for (const f of ["icon-v3-32.png", "icon-v3-180.png", "symbols.woff2"]) copyFileSync(join(root, "assets", f), join(staging, f));
 
   // mkdtemp makes it owner-only; GitHub Pages serves what its artifact can read.
   chmodSync(staging, 0o755);

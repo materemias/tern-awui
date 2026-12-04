@@ -7,9 +7,9 @@
   "background_color": "#111317",
   "theme_color": "#111317",
   "icons": [
-    { "src": "/icon-v2-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "/icon-v2-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "/icon-v2-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "/icon-v3-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-v3-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-v3-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "share_target": {
     "action": "/share",
@@ -27,7 +27,7 @@
       "name": "Waiting on you",
       "short_name": "Waiting",
       "url": "/#/waiting",
-      "icons": [{ "src": "/icon-v2-192.png", "sizes": "192x192", "type": "image/png" }]
+      "icons": [{ "src": "/icon-v3-192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ]
 }

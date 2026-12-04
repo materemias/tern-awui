@@ -41,7 +41,7 @@ self.addEventListener("push", (e) => {
         // no pane to open (one set aside and closed) brings its own tag and page.
         tag: d.block ? `b${d.block}` : d.tag || "tern",
         renotify: true,
-        icon: "/icon-v2-192.png",
+        icon: "/icon-v3-192.png",
         data: { url: d.block ? `/#/b/${d.block}` : d.url || "/" },
       }).then(async () => {
         // A push can finish displaying after SSE already cleared its unseen state.
