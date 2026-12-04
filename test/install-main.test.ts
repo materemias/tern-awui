@@ -74,7 +74,7 @@ describe.skipIf(!POSIX)("main: linux", () => {
     expect(u).toContain("TERN_AWUI_NOTES_DIR=/notes");
     expect(u).toContain(`TERN_AWUI_OMP_DIR=${ompDir}`);
     expect(lstatSync(extension()).isSymbolicLink()).toBe(true);
-    expect(JSON.parse(readFileSync(path.join(home, ".config", "tern-mobile", "bridge.json"), "utf8"))).toEqual({
+    expect(JSON.parse(readFileSync(path.join(home, ".config", "tern-awui", "bridge.json"), "utf8"))).toEqual({
       endpoint: "ws://127.0.0.1:4380/bridge",
       tokenFile: path.join(configDir, "bridge-token"),
     });
@@ -115,13 +115,13 @@ describe.skipIf(!POSIX)("main: linux", () => {
     main(deps(["--uninstall"]));
     expect(existsSync(unit())).toBe(false);
     expect(() => lstatSync(extension())).toThrow();
-    expect(existsSync(path.join(home, ".config", "tern-mobile", "bridge.json"))).toBe(false);
+    expect(existsSync(path.join(home, ".config", "tern-awui", "bridge.json"))).toBe(false);
     expect(out.some((line) => line.includes("warning:"))).toBe(true);
   });
 
   test("uninstall preserves discovery belonging to another configuration", () => {
     main(deps([]));
-    const discovery = path.join(home, ".config", "tern-mobile", "bridge.json");
+    const discovery = path.join(home, ".config", "tern-awui", "bridge.json");
     const other = '{"endpoint":"ws://127.0.0.1:5999/bridge","tokenFile":"/another/config/bridge-token"}\n';
     writeFileSync(discovery, other);
     main(deps(["--uninstall"]));
@@ -133,7 +133,7 @@ describe.skipIf(!POSIX)("main: linux", () => {
     writeFileSync(calls, "");
     main(deps(["--uninstall"]));
     expect(recorded().at(-1)).toBe("tailscale serve --https=5123 off");
-    expect(existsSync(path.join(home, ".config", "tern-mobile", "bridge.json"))).toBe(false);
+    expect(existsSync(path.join(home, ".config", "tern-awui", "bridge.json"))).toBe(false);
   });
 
   test("reinstalling on a new port unpublishes the old one (shown in a dry run too)", () => {
@@ -178,7 +178,7 @@ describe.skipIf(!POSIX)("main: linux", () => {
     main(deps(["--port", "5123"], { TERN_AWUI_PORT: "6000" }));
     expect(readFileSync(unit(), "utf8")).toContain("TERN_AWUI_PORT=5123");
     expect(recorded()).toContain("tailscale serve --bg --https=5123 http://127.0.0.1:5123");
-    expect(JSON.parse(readFileSync(path.join(home, ".config", "tern-mobile", "bridge.json"), "utf8"))).toEqual({
+    expect(JSON.parse(readFileSync(path.join(home, ".config", "tern-awui", "bridge.json"), "utf8"))).toEqual({
       endpoint: "ws://127.0.0.1:5123/bridge",
       tokenFile: path.join(configDir, "bridge-token"),
     });
@@ -211,7 +211,7 @@ describe.skipIf(!POSIX)("main: linux", () => {
     expect(u).toContain(`TERN_AWUI_OMP_DIR=${ompDir}`);
     expect(u).toContain(`TERN_AWUI_NOTES_DIR=${notes}`);
     expect(readlinkSync(extension())).toBe(path.join(repo, "omp-extension", "tern-mobile.ts"));
-    expect(JSON.parse(readFileSync(path.join(home, ".config", "tern-mobile", "bridge.json"), "utf8")).tokenFile).toBe(path.join(configDir, "bridge-token"));
+    expect(JSON.parse(readFileSync(path.join(home, ".config", "tern-awui", "bridge.json"), "utf8")).tokenFile).toBe(path.join(configDir, "bridge-token"));
   });
 
   test("defaults ompDir and configDir under HOME when the env leaves them unset", () => {
@@ -270,6 +270,94 @@ describe.skipIf(!POSIX)("main: linux", () => {
     const u = readFileSync(unit(), "utf8");
     expect(u).toContain("TERN_AWUI_ALLOW=bob@example.com");
     expect(u).not.toContain("TERN_AWUI_ALLOW_FROM_LOGIN");
+  });
+
+  test("moves an install's ~/.config/tern-mobile to ~/.config/tern-awui first, keeping its port (a dry run only says so)", () => {
+    const legacy = path.join(home, ".config", "tern-mobile");
+    const current = path.join(home, ".config", "tern-awui");
+    mkdirSync(legacy, { recursive: true });
+    writeFileSync(path.join(legacy, "bridge-token"), "token");
+    writeFileSync(path.join(legacy, "bridge.json"), JSON.stringify({ endpoint: "ws://127.0.0.1:5123/bridge", tokenFile: path.join(legacy, "bridge-token") }));
+    const defaults = (argv: string[]) => {
+      const d = deps(argv);
+      delete d.env.TERN_AWUI_CONFIG;
+      return d;
+    };
+    main(defaults(["--dry-run"]));
+    expect(lstatSync(legacy).isDirectory()).toBe(true);
+    expect(existsSync(current)).toBe(false);
+    expect(out).toContain(`[dry-run] move ${legacy} to ${current}, linking the old path to it`);
+    expect(out.at(-1)).toEndWith(":5123/");
+
+    out = [];
+    main(defaults([]));
+    expect(lstatSync(legacy).isSymbolicLink()).toBe(true);
+    expect(readFileSync(path.join(current, "bridge-token"), "utf8")).toBe("token");
+    expect(JSON.parse(readFileSync(path.join(current, "bridge.json"), "utf8"))).toEqual({
+      endpoint: "ws://127.0.0.1:5123/bridge",
+      tokenFile: path.join(current, "bridge-token"),
+    });
+    expect(readlinkSync(path.join(current, "tern-awui"))).toBe(path.join(bin, "bun"));
+    expect(readFileSync(unit(), "utf8")).toContain(`ExecStart="${path.join(current, "tern-awui")}"`);
+    expect(recorded().at(-1)).toBe("tailscale serve --bg --https=5123 http://127.0.0.1:5123");
+
+    main(defaults([]));
+    expect(lstatSync(legacy).isSymbolicLink()).toBe(true);
+    expect(out.filter((l) => l.includes("moved"))).toHaveLength(1);
+  });
+
+  test("a dry run with both folders prints the conflict and reads discovery from the new folder", () => {
+    const legacy = path.join(home, ".config", "tern-mobile");
+    const current = path.join(home, ".config", "tern-awui");
+    mkdirSync(legacy, { recursive: true });
+    mkdirSync(current);
+    writeFileSync(path.join(current, "bridge.json"), JSON.stringify({ endpoint: "ws://127.0.0.1:5124/bridge", tokenFile: path.join(current, "bridge-token") }));
+    const d = deps(["--dry-run"]);
+    delete d.env.TERN_AWUI_CONFIG;
+    main(d);
+    expect(out.some((l) => l.includes(`both ${legacy} and ${current} exist`))).toBe(true);
+    expect(out.at(-1)).toEndWith(":5124/");
+  });
+
+  test("a failed move leaves the install in the legacy folder, still on its port", () => {
+    const legacy = path.join(home, ".config", "tern-mobile");
+    mkdirSync(legacy, { recursive: true });
+    mkdirSync(path.join(home, ".config", "systemd", "user"), { recursive: true });
+    writeFileSync(path.join(legacy, "bridge.json"), JSON.stringify({ endpoint: "ws://127.0.0.1:5123/bridge", tokenFile: path.join(legacy, "bridge-token") }));
+    const d = deps([]);
+    delete d.env.TERN_AWUI_CONFIG;
+    chmodSync(path.join(home, ".config"), 0o500);
+    try {
+      main(d);
+    } finally {
+      chmodSync(path.join(home, ".config"), 0o700);
+    }
+    expect(out.some((l) => l.includes(`could not move ${legacy}`))).toBe(true);
+    expect(existsSync(path.join(home, ".config", "tern-awui"))).toBe(false);
+    expect(JSON.parse(readFileSync(path.join(legacy, "bridge.json"), "utf8")).endpoint).toBe("ws://127.0.0.1:5123/bridge");
+    expect(readFileSync(unit(), "utf8")).toContain(`ExecStart="${path.join(legacy, "tern-awui")}"`);
+  });
+
+  test("with $TERN_AWUI_CONFIG, an uninstall still finds the port published in the legacy folder", () => {
+    const legacy = path.join(home, ".config", "tern-mobile");
+    mkdirSync(path.join(home, ".config", "tern-awui"), { recursive: true });
+    mkdirSync(legacy);
+    writeFileSync(path.join(legacy, "bridge.json"), JSON.stringify({ endpoint: "ws://127.0.0.1:5125/bridge", tokenFile: path.join(legacy, "bridge-token") }));
+    main(deps(["--uninstall"]));
+    expect(recorded()).toContain("tailscale serve --https=5125 off");
+  });
+
+  test("an uninstall right after the server moved the folder removes the bridge.json it moved", () => {
+    const legacy = path.join(home, ".config", "tern-mobile");
+    const current = path.join(home, ".config", "tern-awui");
+    mkdirSync(legacy, { recursive: true });
+    writeFileSync(path.join(legacy, "bridge.json"), `${JSON.stringify({ endpoint: "ws://127.0.0.1:5126/bridge", tokenFile: path.join(legacy, "bridge-token") })}\n`);
+    const d = deps(["--uninstall"]);
+    delete d.env.TERN_AWUI_CONFIG;
+    main(d);
+    expect(lstatSync(legacy).isSymbolicLink()).toBe(true);
+    expect(existsSync(path.join(current, "bridge.json"))).toBe(false);
+    expect(recorded()).toContain("tailscale serve --https=5126 off");
   });
 });
 

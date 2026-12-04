@@ -15,7 +15,7 @@ const linux: PlanInput = {
   omp: "/home/ann/bin/omp",
   tailscale: "/usr/bin/tailscale",
   ompDir: "/home/ann/.omp/agent",
-  configDir: "/home/ann/.config/tern-mobile",
+  configDir: "/home/ann/.config/tern-awui",
   port: 4380,
   allow: ["ann@example.com", "bob@example.com"],
   hosts: ["box.tail1234.ts.net"],
@@ -33,7 +33,7 @@ const darwin: PlanInput = {
   omp: "/Users/ann/.local/bin/omp",
   tailscale: "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
   ompDir: "/Users/ann/.omp/agent",
-  configDir: "/Users/ann/.config/tern-mobile",
+  configDir: "/Users/ann/.config/tern-awui",
   uid: 501,
 };
 const win32: PlanInput = {
@@ -46,7 +46,7 @@ const win32: PlanInput = {
   omp: "C:\\Users\\Ann\\.bun\\bin\\omp.exe",
   tailscale: "C:\\Program Files\\Tailscale\\tailscale.exe",
   ompDir: "C:\\Users\\Ann\\.omp\\agent",
-  configDir: "C:\\Users\\Ann\\.config\\tern-mobile",
+  configDir: "C:\\Users\\Ann\\.config\\tern-awui",
   winUser: "DESK\\Ann",
 };
 
@@ -73,7 +73,7 @@ describe("plan: linux", () => {
     expect(actions[3]).toEqual({ kind: "run", argv: ["/home/ann/.local/bin/tern", "plugin", "link", "/home/ann/My Code/tern-awui/tern-plugin"], mayFail: true });
     expect(actions[5]).toEqual({ kind: "remove", path: "/home/ann/.config/systemd/user/tern-mobile.service" });
     // A process named bun is what scheduler rules (ananicy-cpp: nice 16, SCHED_IDLE) push to the back.
-    expect(actions[6]).toEqual({ kind: "symlink", path: "/home/ann/.config/tern-mobile/tern-awui", target: "/home/ann/.bun/bin/bun" });
+    expect(actions[6]).toEqual({ kind: "symlink", path: "/home/ann/.config/tern-awui/tern-awui", target: "/home/ann/.bun/bin/bun" });
     expect(runs(actions).slice(2)).toEqual([
       ["systemctl", "--user", "disable", "--now", "tern-mobile.service"],
       ["systemctl", "--user", "daemon-reload"],
@@ -85,7 +85,7 @@ describe("plan: linux", () => {
 
   test("the unit quotes paths with spaces and sets PATH, port and logins", () => {
     expect(unit.content).toContain("WorkingDirectory=/home/ann/My Code/tern-awui\n");
-    expect(unit.content).toContain('ExecStart="/home/ann/.config/tern-mobile/tern-awui" "/home/ann/My Code/tern-awui/server.ts"\n');
+    expect(unit.content).toContain('ExecStart="/home/ann/.config/tern-awui/tern-awui" "/home/ann/My Code/tern-awui/server.ts"\n');
     expect(unit.content).toContain('Environment="PATH=/home/ann/.local/bin:/home/ann/bin:/home/ann/.bun/bin:/usr/local/bin:/usr/bin:/bin"\n');
     expect(unit.content).toContain('Environment="TERN_AWUI_PORT=4380"\n');
     expect(unit.content).toContain('Environment="TERN_AWUI_ALLOW=ann@example.com,bob@example.com"\n');
@@ -96,7 +96,7 @@ describe("plan: linux", () => {
   test("systemd specifiers, quotes and $ in paths are escaped", () => {
     const [, u] = writes(plan({ ...linux, repo: '/home/ann/100% "x" $y', extraEnv: { TERN_AWUI_VAPID_SUBJECT: "mailto:a@b" } }));
     expect(u.content).toContain('WorkingDirectory=/home/ann/100%% "x" $y\n');
-    expect(u.content).toContain('ExecStart="/home/ann/.config/tern-mobile/tern-awui" "/home/ann/100%% \\"x\\" $$y/server.ts"\n');
+    expect(u.content).toContain('ExecStart="/home/ann/.config/tern-awui/tern-awui" "/home/ann/100%% \\"x\\" $$y/server.ts"\n');
     expect(u.content).toContain('Environment="TERN_AWUI_VAPID_SUBJECT=mailto:a@b"\n');
   });
 
@@ -127,15 +127,18 @@ describe("plan: linux", () => {
     expect(plan({ ...linux, uninstall: true })).toEqual([
       { kind: "run", argv: ["systemctl", "--user", "disable", "--now", "tern-awui.service"], mayFail: true },
       { kind: "remove", path: "/home/ann/.config/systemd/user/tern-awui.service" },
-      { kind: "remove", path: "/home/ann/.config/tern-mobile/tern-awui" },
+      { kind: "remove", path: "/home/ann/.config/tern-awui/tern-awui" },
       { kind: "run", argv: ["systemctl", "--user", "disable", "--now", "tern-mobile.service"], mayFail: true },
       { kind: "remove", path: "/home/ann/.config/systemd/user/tern-mobile.service" },
       { kind: "run", argv: ["systemctl", "--user", "daemon-reload"] },
       { kind: "remove", path: "/home/ann/.omp/agent/extensions/tern-mobile.ts", keepLinkAwayFrom: "/home/ann/My Code/tern-awui/omp-extension/tern-mobile.ts" },
       {
         kind: "remove",
-        path: "/home/ann/.config/tern-mobile/bridge.json",
-        ifContent: '{"endpoint":"ws://127.0.0.1:4380/bridge","tokenFile":"/home/ann/.config/tern-mobile/bridge-token"}\n',
+        path: "/home/ann/.config/tern-awui/bridge.json",
+        ifContent: [
+          '{"endpoint":"ws://127.0.0.1:4380/bridge","tokenFile":"/home/ann/.config/tern-awui/bridge-token"}\n',
+          '{"endpoint":"ws://127.0.0.1:4380/bridge","tokenFile":"/home/ann/.config/tern-mobile/bridge-token"}\n',
+        ],
       },
       { kind: "run", argv: ["/home/ann/.local/bin/tern", "plugin", "unlink", "tern-awui"], mayFail: true },
       { kind: "run", argv: ["/usr/bin/tailscale", "serve", "--https=4380", "off"], mayFail: true },
@@ -188,8 +191,11 @@ describe("plan: darwin", () => {
       { kind: "remove", path: "/Users/ann/.omp/agent/extensions/tern-mobile.ts", keepLinkAwayFrom: "/Users/ann/Code & Stuff/<tern>/omp-extension/tern-mobile.ts" },
       {
         kind: "remove",
-        path: "/Users/ann/.config/tern-mobile/bridge.json",
-        ifContent: '{"endpoint":"ws://127.0.0.1:4380/bridge","tokenFile":"/Users/ann/.config/tern-mobile/bridge-token"}\n',
+        path: "/Users/ann/.config/tern-awui/bridge.json",
+        ifContent: [
+          '{"endpoint":"ws://127.0.0.1:4380/bridge","tokenFile":"/Users/ann/.config/tern-awui/bridge-token"}\n',
+          '{"endpoint":"ws://127.0.0.1:4380/bridge","tokenFile":"/Users/ann/.config/tern-mobile/bridge-token"}\n',
+        ],
       },
       { kind: "run", argv: ["/usr/local/bin/tern", "plugin", "unlink", "tern-awui"], mayFail: true },
       { kind: "run", argv: ["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "serve", "--https=4380", "off"], mayFail: true },
@@ -219,18 +225,18 @@ describe("plan: win32", () => {
       windowsStopScript(4380, {
         bun: "C:\\Users\\Ann\\.bun\\bin\\bun.exe",
         server: "C:\\Users\\Ann\\My Code\\tern-awui\\server.ts",
-        launcher: "C:\\Users\\Ann\\.config\\tern-mobile\\tern-awui.vbs",
+        launcher: "C:\\Users\\Ann\\.config\\tern-awui\\tern-awui.vbs",
       }, true),
     );
     expect(r.slice(4)).toEqual([
-      ["schtasks", "/Create", "/TN", "tern-awui", "/XML", "C:\\Users\\Ann\\.config\\tern-mobile\\tern-awui-task.xml", "/F"],
+      ["schtasks", "/Create", "/TN", "tern-awui", "/XML", "C:\\Users\\Ann\\.config\\tern-awui\\tern-awui-task.xml", "/F"],
       ["schtasks", "/Run", "/TN", "tern-awui"],
       ["C:\\Program Files\\Tailscale\\tailscale.exe", "serve", "--bg", "--https=4380", "http://127.0.0.1:4380"],
     ]);
   });
 
   test("the launcher runs bun hidden, with PATH, port and logins, and restarts it", () => {
-    expect(launcher.path).toBe("C:\\Users\\Ann\\.config\\tern-mobile\\tern-awui.vbs");
+    expect(launcher.path).toBe("C:\\Users\\Ann\\.config\\tern-awui\\tern-awui.vbs");
     expect(launcher.encoding).toBe("utf16le");
     expect(launcher.content).toContain('sh.CurrentDirectory = "C:\\Users\\Ann\\My Code\\tern-awui"');
     expect(launcher.content).toContain(
@@ -245,14 +251,14 @@ describe("plan: win32", () => {
   });
 
   test("the task triggers at this user's logon with no run-time limit", () => {
-    expect(task.path).toBe("C:\\Users\\Ann\\.config\\tern-mobile\\tern-awui-task.xml");
+    expect(task.path).toBe("C:\\Users\\Ann\\.config\\tern-awui\\tern-awui-task.xml");
     expect(task.encoding).toBe("utf16le");
     expect(task.content).toContain("<LogonTrigger><Enabled>true</Enabled><UserId>DESK\\Ann</UserId></LogonTrigger>");
     expect(task.content).toContain("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>");
     // Task Scheduler's default 7 is below normal, which bun and its tern/git/omp children inherit.
     expect(task.content).toContain("<Priority>5</Priority>");
     expect(task.content).toContain(
-      "<Command>wscript.exe</Command><Arguments>//B //NoLogo &quot;C:\\Users\\Ann\\.config\\tern-mobile\\tern-awui.vbs&quot;</Arguments>",
+      "<Command>wscript.exe</Command><Arguments>//B //NoLogo &quot;C:\\Users\\Ann\\.config\\tern-awui\\tern-awui.vbs&quot;</Arguments>",
     );
   });
 
@@ -266,10 +272,10 @@ describe("plan: win32", () => {
       "C:\\Program Files\\Tailscale\\tailscale.exe serve --https=4380 off",
     ]);
     expect(u.flatMap((a) => (a.kind === "remove" ? [a.path] : []))).toEqual([
-      "C:\\Users\\Ann\\.config\\tern-mobile\\tern-awui.vbs",
-      "C:\\Users\\Ann\\.config\\tern-mobile\\tern-awui-task.xml",
+      "C:\\Users\\Ann\\.config\\tern-awui\\tern-awui.vbs",
+      "C:\\Users\\Ann\\.config\\tern-awui\\tern-awui-task.xml",
       "C:\\Users\\Ann\\.omp\\agent\\extensions\\tern-mobile.ts",
-      "C:\\Users\\Ann\\.config\\tern-mobile\\bridge.json",
+      "C:\\Users\\Ann\\.config\\tern-awui\\bridge.json",
     ]);
     expect(u.every((a) => a.kind !== "run" || a.mayFail)).toBe(true);
   });
@@ -279,7 +285,7 @@ describe("plan: win32", () => {
     expect(stop.mayFail).toBeUndefined();
     const ps = stop.argv.at(-1)!;
     expect(ps).toContain(
-      "$bun = 'C:\\Users\\Ann\\.bun\\bin\\bun.exe'; $server = 'C:\\Users\\Ann\\My Code\\tern-awui\\server.ts'; $vbs = 'C:\\Users\\Ann\\.config\\tern-mobile\\tern-awui.vbs'",
+      "$bun = 'C:\\Users\\Ann\\.bun\\bin\\bun.exe'; $server = 'C:\\Users\\Ann\\My Code\\tern-awui\\server.ts'; $vbs = 'C:\\Users\\Ann\\.config\\tern-awui\\tern-awui.vbs'",
     );
     // Selection: never this helper, bun with server.ts as an argument, wscript/cscript with our .vbs as an argument.
     expect(ps).toContain("$_.ProcessId -ne $PID");
@@ -307,7 +313,7 @@ describe("plan: win32", () => {
 
 const pwsh = Bun.which("pwsh");
 describe.skipIf(!pwsh)("windowsStopScript under pwsh with fake processes", () => {
-  const ours = { bun: "C:\\Users\\Ann\\.bun\\bin\\bun.exe", server: "C:\\Ann's Code\\tern-awui\\server.ts", launcher: "C:\\Users\\Ann\\.config\\tern-mobile\\tern-awui.vbs" };
+  const ours = { bun: "C:\\Users\\Ann\\.bun\\bin\\bun.exe", server: "C:\\Ann's Code\\tern-awui\\server.ts", launcher: "C:\\Users\\Ann\\.config\\tern-awui\\tern-awui.vbs" };
   type Proc = { id: number | "$PID"; name: string; cmd: string; exe?: string; port?: number; addr?: string };
   const run = (procs: Proc[], install: boolean) => {
     const script = windowsStopScript(4380, ours, install);
@@ -397,7 +403,7 @@ describe("bridge discovery", () => {
       const actions = plan({ ...input, port: 5123 });
       const [discovery] = writes(actions);
       const separator = input.platform === "win32" ? "\\" : "/";
-      expect(discovery.path).toBe([input.home, ".config", "tern-mobile", "bridge.json"].join(separator));
+      expect(discovery.path).toBe([input.home, ".config", "tern-awui", "bridge.json"].join(separator));
       expect(JSON.parse(discovery.content)).toEqual({
         endpoint: "ws://127.0.0.1:5123/bridge",
         tokenFile: `${input.configDir}${separator}bridge-token`,
@@ -481,7 +487,7 @@ describe("execute", () => {
 
   test("conditional removal keeps unrelated bridge settings and tolerates absence", () => {
     const file = `${root}/bridge.json`;
-    const action: Action = { kind: "remove", path: file, ifContent: "ours\n" };
+    const action: Action = { kind: "remove", path: file, ifContent: ["ours\n"] };
     writeFileSync(file, "another install\n");
     execute([action], { dryRun: false, log: () => {} });
     expect(readFileSync(file, "utf8")).toBe("another install\n");

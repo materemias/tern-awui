@@ -1,14 +1,127 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { configDir, docIcon, installedExtension, ompDataDir, ternNotesDir } from "./paths";
+import { configDir, configMigration, docIcon, installedExtension, migrateConfigDir, ompDataDir, ternNotesDir } from "./paths";
 
 const HOME = "/home/u";
 const none = () => false;
 
 describe("configDir", () => {
-  test("~/.config/tern-mobile on every OS; $TERN_AWUI_CONFIG overrides", () => {
-    expect(configDir({}, HOME)).toBe(join(HOME, ".config", "tern-mobile"));
+  test("~/.config/tern-awui on every OS; $TERN_AWUI_CONFIG overrides", () => {
+    expect(configDir({}, HOME)).toBe(join(HOME, ".config", "tern-awui"));
     expect(configDir({ TERN_AWUI_CONFIG: "/etc/tm" }, HOME)).toBe("/etc/tm");
+  });
+});
+
+describe("migrateConfigDir", () => {
+  let home = "";
+  const legacy = () => join(home, ".config", "tern-mobile");
+  const current = () => join(home, ".config", "tern-awui");
+  const fresh = () => {
+    home = mkdtempSync(join(tmpdir(), "tern-awui-paths-"));
+    mkdirSync(legacy(), { recursive: true });
+    writeFileSync(join(legacy(), "bridge-token"), "secret");
+    writeFileSync(join(legacy(), "bridge.json"), "{}");
+  };
+  afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+  test("moves the files and leaves a link at the old path that still reaches them; a second run does nothing", () => {
+    fresh();
+    const lines: string[] = [];
+    expect(configMigration(home, {})).toBe("move");
+    expect(configDir({}, home)).toBe(legacy());
+    migrateConfigDir(home, {}, (l) => lines.push(l));
+    expect(configDir({}, home)).toBe(current());
+    expect(lstatSync(current()).isDirectory()).toBe(true);
+    expect(readFileSync(join(current(), "bridge-token"), "utf8")).toBe("secret");
+    expect(lstatSync(legacy()).isSymbolicLink()).toBe(true);
+    expect(realpathSync(legacy())).toBe(realpathSync(current()));
+    expect(readFileSync(join(legacy(), "bridge.json"), "utf8")).toBe("{}");
+    expect(lines).toEqual([`tern-awui: moved ${legacy()} to ${current()}, leaving a link at the old path`]);
+
+    expect(configMigration(home, {})).toBe("none");
+    migrateConfigDir(home, {}, (l) => lines.push(l));
+    expect(realpathSync(legacy())).toBe(realpathSync(current()));
+    expect(readFileSync(join(current(), "bridge-token"), "utf8")).toBe("secret");
+    expect(lines).toHaveLength(1);
+  });
+
+  test("with both folders present nothing moves, and the warning names both", () => {
+    fresh();
+    mkdirSync(current());
+    const lines: string[] = [];
+    expect(configMigration(home, {})).toBe("conflict");
+    migrateConfigDir(home, {}, (l) => lines.push(l));
+    expect(configDir({}, home)).toBe(current());
+    expect(lstatSync(legacy()).isDirectory()).toBe(true);
+    expect(existsSync(join(current(), "bridge-token"))).toBe(false);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(legacy());
+    expect(lines[0]).toContain(current());
+  });
+
+  test("$TERN_AWUI_CONFIG, or no legacy folder, leaves everything as it is", () => {
+    fresh();
+    expect(configMigration(home, { TERN_AWUI_CONFIG: join(home, "custom") })).toBe("none");
+    migrateConfigDir(home, { TERN_AWUI_CONFIG: join(home, "custom") }, () => {});
+    expect(lstatSync(legacy()).isDirectory()).toBe(true);
+    expect(existsSync(current())).toBe(false);
+    rmSync(legacy(), { recursive: true });
+    expect(configMigration(home, {})).toBe("none");
+    migrateConfigDir(home, {}, () => {});
+    expect(existsSync(current())).toBe(false);
+  });
+
+  test("a dry run only says what it would do", () => {
+    fresh();
+    const lines: string[] = [];
+    migrateConfigDir(home, {}, (l) => lines.push(l), true);
+    expect(lstatSync(legacy()).isDirectory()).toBe(true);
+    expect(existsSync(current())).toBe(false);
+    expect(lines).toEqual([`[dry-run] move ${legacy()} to ${current()}, linking the old path to it`]);
+  });
+
+  test("a failed rename moves nothing, logs why once, and the config stays usable in the legacy folder", () => {
+    fresh();
+    chmodSync(join(home, ".config"), 0o500);
+    const lines: string[] = [];
+    try {
+      migrateConfigDir(home, {}, (l) => lines.push(l));
+    } finally {
+      chmodSync(join(home, ".config"), 0o700);
+    }
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(`could not move ${legacy()} to ${current()}`);
+    expect(configDir({}, home)).toBe(legacy());
+    expect(readFileSync(join(configDir({}, home), "bridge-token"), "utf8")).toBe("secret");
+  });
+
+  test("a link that can't be made moves the folder back, so the config stays in the legacy folder", () => {
+    fresh();
+    const lines: string[] = [];
+    migrateConfigDir(home, {}, (l) => lines.push(l), false, () => {
+      throw new Error("EPERM");
+    });
+    expect(lines).toEqual([`tern-awui: could not link ${legacy()} to ${current()} (EPERM); moved it back and still using ${legacy()}`]);
+    expect(lstatSync(legacy()).isDirectory()).toBe(true);
+    expect(existsSync(current())).toBe(false);
+    expect(readFileSync(join(configDir({}, home), "bridge-token"), "utf8")).toBe("secret");
+  });
+
+  test("a legacy folder that links to a dotfiles directory stays in place and in use", () => {
+    fresh();
+    const dotfiles = join(home, "dotfiles-tern-mobile");
+    renameSync(legacy(), dotfiles);
+    symlinkSync(dotfiles, legacy());
+    const lines: string[] = [];
+    expect(configMigration(home, {})).toBe("linked");
+    migrateConfigDir(home, {}, (l) => lines.push(l));
+    expect(lines).toEqual([`tern-awui: ${legacy()} is a link to ${realpathSync(dotfiles)}; left in place and still used`]);
+    expect(lstatSync(legacy()).isSymbolicLink()).toBe(true);
+    expect(existsSync(current())).toBe(false);
+    expect(configDir({}, home)).toBe(legacy());
+    expect(readFileSync(join(configDir({}, home), "bridge-token"), "utf8")).toBe("secret");
   });
 });
 

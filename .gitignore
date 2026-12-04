@@ -4,3 +4,11 @@ dist-demo/
 .scratch/
 .dist-*/
 CLAUDE.md
+
+# Firebase credentials live in ~/.config/tern-awui, never in the repo
+google-services.json
+*service-account*.json
+# Signing keys stay outside the repo (docs/phone-calls.md, release key)
+*.p12
+*.jks
+*.keystore

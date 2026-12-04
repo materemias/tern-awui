@@ -1,14 +1,94 @@
-// Where tern-mobile, omp and Tern keep their files, per OS. Every function takes the
+// Where tern-awui, omp and Tern keep their files, per OS. Every function takes the
 // environment, home and platform so tests can ask about any OS from any OS.
 
-import { existsSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { existsSync, lstatSync, realpathSync, renameSync, statSync, symlinkSync } from "node:fs";
+import { basename, isAbsolute, join, resolve } from "node:path";
 
 type Env = Record<string, string | undefined>;
+type Join = (...parts: string[]) => string;
 
-/** tern-mobile's own files (tokens, VAPID keys, push subscriptions): `$TERN_AWUI_CONFIG` or ~/.config/tern-mobile, on every OS. */
+/** ~/.config/tern-awui on every OS; `pathJoin` picks the path flavour (the installer plans for other OSes). */
+export function defaultConfigDir(home: string, pathJoin: Join = join): string {
+  return pathJoin(home, ".config", "tern-awui");
+}
+
+/** The config folder of the tern-mobile days; `migrateConfigDir` leaves a link to the new one there. */
+export function legacyConfigDir(home: string, pathJoin: Join = join): string {
+  return pathJoin(home, ".config", "tern-mobile");
+}
+
+const exists = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+const isDir = (path: string) => statSync(path, { throwIfNoEntry: false })?.isDirectory() ?? false;
+
+/**
+ * Where tern-awui's files are now without `$TERN_AWUI_CONFIG`: the legacy folder while it is a
+ * directory (or a link to one, as dotfiles set it up) and nothing is at the new path (not moved yet,
+ * the move failed, or a link left in place), else the new one. omp-extension/tern-mobile.ts
+ * `bridgeSettings` mirrors this rule.
+ */
+export function currentConfigDir(home: string, pathJoin: Join = join): string {
+  const legacy = legacyConfigDir(home, pathJoin);
+  const current = defaultConfigDir(home, pathJoin);
+  return isDir(legacy) && !exists(current) ? legacy : current;
+}
+
+/** tern-awui's own files (tokens, VAPID keys, push subscriptions): `$TERN_AWUI_CONFIG`, else `currentConfigDir`, on every OS. */
 export function configDir(env: Env, home: string): string {
-  return env.TERN_AWUI_CONFIG || join(home, ".config", "tern-mobile");
+  return env.TERN_AWUI_CONFIG || currentConfigDir(home);
+}
+
+/**
+ * What `migrateConfigDir` finds while `$TERN_AWUI_CONFIG` is unset: `move` when the legacy folder is
+ * a real directory and nothing is at the new path; `linked` when it is a link to a directory (not the
+ * new folder), which stays in place; `conflict` when the new path holds something else already.
+ */
+export function configMigration(home: string, env: Env): "move" | "linked" | "conflict" | "none" {
+  const legacy = legacyConfigDir(home);
+  const current = defaultConfigDir(home);
+  if (env.TERN_AWUI_CONFIG || !isDir(legacy)) return "none";
+  const link = lstatSync(legacy).isSymbolicLink();
+  if (!exists(current)) return link ? "linked" : "move";
+  return link && isDir(current) && realpathSync(legacy) === realpathSync(current) ? "none" : "conflict";
+}
+
+const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** The link at the old path: a junction on Windows (no admin rights needed, absolute target); elsewhere the type is ignored. */
+function linkLegacy(to: string, from: string): void {
+  symlinkSync(process.platform === "win32" ? to : basename(to), from, "junction");
+}
+
+/**
+ * Renames ~/.config/tern-mobile to ~/.config/tern-awui and links the old name to it, so omp sessions
+ * still running an older extension and a service file not yet rewritten find bridge.json, the token
+ * and the bun link there. Idempotent; a conflict changes nothing and logs both paths, a linked legacy
+ * folder stays in use. A failed rename leaves the files where they were (`currentConfigDir` keeps
+ * using them); a failed link renames the folder back. `dryRun` only logs what it would do.
+ */
+export function migrateConfigDir(home: string, env: Env, log: (line: string) => void = console.error, dryRun = false, link = linkLegacy): void {
+  const kind = configMigration(home, env);
+  const from = legacyConfigDir(home);
+  const to = defaultConfigDir(home);
+  if (kind === "conflict") log(`tern-awui: both ${from} and ${to} exist; using ${to}. Move what you still need from ${from} into it, then delete ${from}.`);
+  if (kind === "linked") log(`tern-awui: ${from} is a link to ${realpathSync(from)}; left in place and still used`);
+  if (kind !== "move") return;
+  if (dryRun) return log(`[dry-run] move ${from} to ${to}, linking the old path to it`);
+  try {
+    renameSync(from, to);
+  } catch (e) {
+    return log(`tern-awui: could not move ${from} to ${to} (${reason(e)}); still using ${from}`);
+  }
+  try {
+    link(to, from);
+  } catch (e) {
+    try {
+      renameSync(to, from);
+    } catch (back) {
+      return log(`tern-awui: moved ${from} to ${to} but could not link the old path (${reason(e)}) nor move it back (${reason(back)}); using ${to}: /restart omp sessions started before this`);
+    }
+    return log(`tern-awui: could not link ${from} to ${to} (${reason(e)}); moved it back and still using ${from}`);
+  }
+  log(`tern-awui: moved ${from} to ${to}, leaving a link at the old path`);
 }
 
 /** omp's root folder, as omp's resolver (pi-utils `dirs.ts`) places it: ~/<`$PI_CONFIG_DIR` or `.omp`>. */

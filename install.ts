@@ -5,6 +5,7 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, s
 import { homedir } from "node:os";
 import path from "node:path";
 import { classifyInstall } from "./lib/extension-check";
+import { configMigration, currentConfigDir, defaultConfigDir, legacyConfigDir, migrateConfigDir } from "./lib/paths";
 
 export type Platform = "linux" | "darwin" | "win32";
 
@@ -22,8 +23,10 @@ export interface PlanInput {
   tailscale: string;
   /** `~/.omp/agent` unless TERN_AWUI_OMP_DIR. */
   ompDir: string;
-  /** `~/.config/tern-mobile` unless TERN_AWUI_CONFIG. */
+  /** `~/.config/tern-awui` unless TERN_AWUI_CONFIG. */
   configDir: string;
+  /** Where bridge.json goes: `~/.config/tern-awui` (the default), or the legacy folder while it could not be moved. */
+  discoveryDir?: string;
   port: number;
   /** The port the current install published (from bridge.json), if any; a different one is unpublished. */
   installedPort?: number;
@@ -46,10 +49,10 @@ export type Action =
   | { kind: "symlink"; path: string; target: string }
   | { kind: "copy"; from: string; to: string }
   /**
-   * `ifContent`: only while the file still holds it. `keepLinkAwayFrom`: kept while it is a link to
+   * `ifContent`: only while the file still holds one of these. `keepLinkAwayFrom`: kept while it is a link to
    * a file other than this one (the extension of another checkout).
    */
-  | { kind: "remove"; path: string; ifContent?: string; keepLinkAwayFrom?: string }
+  | { kind: "remove"; path: string; ifContent?: string[]; keepLinkAwayFrom?: string }
   | { kind: "run"; argv: string[]; cwd?: string; mayFail?: boolean };
 
 const SERVICE_NAME = "tern-awui";
@@ -262,11 +265,11 @@ export function plan(input: PlanInput): Action[] {
   const p = pathFor(input.platform);
   const extension = p.join(input.ompDir, "extensions", "tern-mobile.ts");
   const extensionSource = p.join(input.repo, "omp-extension", "tern-mobile.ts");
-  const discovery = p.join(input.home, ".config", "tern-mobile", "bridge.json");
-  const discoveryContent = `${JSON.stringify({
-    endpoint: `ws://127.0.0.1:${input.port}/bridge`,
-    tokenFile: p.join(input.configDir, "bridge-token"),
-  })}\n`;
+  const discovery = p.join(input.discoveryDir ?? defaultConfigDir(input.home, p.join), "bridge.json");
+  const discoveryFor = (dir: string) => `${JSON.stringify({ endpoint: `ws://127.0.0.1:${input.port}/bridge`, tokenFile: p.join(dir, "bridge-token") })}\n`;
+  const discoveryContent = discoveryFor(input.configDir);
+  // An install from before the config move still names its token by the old path.
+  const legacyDiscovery = input.configDir === defaultConfigDir(input.home, p.join) ? [discoveryFor(legacyConfigDir(input.home, p.join))] : [];
   const serveOn: Action = { kind: "run", argv: [input.tailscale, "serve", "--bg", `--https=${input.port}`, `http://127.0.0.1:${input.port}`] };
   const serveOff: Action = { kind: "run", argv: [input.tailscale, "serve", `--https=${input.port}`, "off"], mayFail: true };
   const ternPlugin = (verb: "link" | "unlink", what: string): Action => ({ kind: "run", argv: [input.tern, "plugin", verb, what], mayFail: true });
@@ -304,7 +307,7 @@ export function plan(input: PlanInput): Action[] {
     return [
       ...service,
       { kind: "remove", path: extension, keepLinkAwayFrom: extensionSource },
-      { kind: "remove", path: discovery, ifContent: discoveryContent },
+      { kind: "remove", path: discovery, ifContent: [discoveryContent, ...legacyDiscovery] },
       ternPlugin("unlink", TERN_PLUGIN_ID),
       serveOff,
     ];
@@ -406,7 +409,7 @@ export function execute(actions: Action[], opts: { dryRun: boolean; log?: (line:
         copyFileSync(a.from, a.to);
         break;
       case "remove":
-        if (a.ifContent !== undefined && (!existsSync(a.path) || readFileSync(a.path, "utf8") !== a.ifContent)) break;
+        if (a.ifContent !== undefined && (!existsSync(a.path) || !a.ifContent.includes(readFileSync(a.path, "utf8")))) break;
         if (a.keepLinkAwayFrom !== undefined && classifyInstall(a.path, a.keepLinkAwayFrom).status === "foreign") {
           log(`kept ${a.path}: it links to another checkout`);
           break;
@@ -547,11 +550,26 @@ export function main(deps: MainDeps): void {
   // A re-run (an update) keeps what the current install was given: each setting comes from the
   // flag or environment (set but empty: its default), else from the installed service when it
   // differs from the default there.
-  const defaultConfigDir = p.join(home, ".config", "tern-mobile");
+  const defaultConfig = defaultConfigDir(home, p.join);
+  const legacyConfig = legacyConfigDir(home, p.join);
+  // First, so discovery, the service file and the bun link are read and written in the new folder
+  // (the plan stops the service only as one of its actions, after these are read).
+  const migration = configMigration(home, env);
+  migrateConfigDir(home, env, deps.log, args.dryRun);
   const envConfigDir = env.TERN_AWUI_CONFIG ? p.resolve(env.TERN_AWUI_CONFIG) : undefined;
-  const discovery = readDiscovery(p.join(home, ".config", "tern-mobile", "bridge.json"));
-  // bridge.json names the installed config dir, where the Windows launcher lives.
-  const installed = readInstalledSettings(platform, home, envConfigDir ?? (discovery.tokenFile ? p.dirname(discovery.tokenFile) : defaultConfigDir));
+  // Where the files are now: in a dry run, or after a failed move, still the legacy folder.
+  const liveConfig = currentConfigDir(home, p.join);
+  let discovery = readDiscovery(p.join(liveConfig, "bridge.json"));
+  // A relocated config's install from before the rename published its port in the legacy folder.
+  const legacyDiscovery = envConfigDir !== undefined && discovery.port === undefined && liveConfig !== legacyConfig;
+  if (legacyDiscovery) discovery = readDiscovery(p.join(legacyConfig, "bridge.json"));
+  // The folder the install writes to: the new one once the move is done (or, in a dry run, due).
+  const baseConfig = args.dryRun && migration === "move" ? defaultConfig : liveConfig;
+  // An install from before the move names its token by the old path; where it is once moved.
+  const tokenFile = discovery.tokenFile && baseConfig !== legacyConfig && p.dirname(discovery.tokenFile) === legacyConfig ? p.join(defaultConfig, p.basename(discovery.tokenFile)) : discovery.tokenFile;
+  // bridge.json names the installed config dir, where the Windows launcher lives (in a dry run, still unmoved).
+  const installedDir = discovery.tokenFile ? p.dirname(baseConfig === liveConfig ? tokenFile! : discovery.tokenFile) : liveConfig;
+  const installed = readInstalledSettings(platform, home, envConfigDir ?? installedDir);
   // An installed host list starts with the tailnet name of its day, which a renamed machine no
   // longer has: only the names after it were given.
   const givenHosts = installed.TERN_AWUI_HOSTS?.split(",").slice(1).join(",");
@@ -567,9 +585,9 @@ export function main(deps: MainDeps): void {
     kept.add(key);
     return value;
   };
-  const configDir = envConfigDir ?? keep("TERN_AWUI_CONFIG") ?? defaultConfigDir;
+  const configDir = envConfigDir ?? keep("TERN_AWUI_CONFIG") ?? baseConfig;
   // The port the current install published, if bridge.json is still ours (points at our token file).
-  const installedPort = discovery.tokenFile === p.join(configDir, "bridge-token") ? discovery.port : undefined;
+  const installedPort = legacyDiscovery || tokenFile === p.join(configDir, "bridge-token") ? discovery.port : undefined;
   const portSetting = args.port === undefined ? keep("TERN_AWUI_PORT", "4380") : undefined;
   const portSource = kept.has("TERN_AWUI_PORT") ? "TERN_AWUI_PORT in the installed service" : "TERN_AWUI_PORT";
   // An install with TERN_AWUI_PORT set empty goes back to 4380; an uninstall still finds the published port.
@@ -616,6 +634,7 @@ export function main(deps: MainDeps): void {
     tailscale,
     ompDir: extraEnv.TERN_AWUI_OMP_DIR ?? p.join(home, ".omp", "agent"),
     configDir,
+    discoveryDir: baseConfig === legacyConfig ? legacyConfig : defaultConfig,
     port,
     installedPort,
     allow,
