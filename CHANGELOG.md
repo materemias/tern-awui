@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.15.0 (2026-12-04)
+
 ### Breaking
 
 - Waiting finds Sterna: relink its Tern plugin or set `STERNA_WAITING`.
