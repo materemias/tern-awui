@@ -78,8 +78,16 @@ try {
     writeFileSync(file, text);
   }
   const phone = await rig.open(PHONE, true);
-  // No microphone or OpenAI in a take: a peer that offers at once and takes any answer, and a silent track.
+  // No microphone or OpenAI in a take: a peer that offers at once and takes any answer, a silent track,
+  // and an `oai-events` channel that never opens, so the session context stays unsent and no beep sounds.
   await phone.addInitScript(() => {
+    class FilmChannel extends EventTarget {
+      readyState = "connecting";
+      onopen = null;
+      onmessage = null;
+      send() {}
+      close() {}
+    }
     class FilmPeer extends EventTarget {
       iceGatheringState = "complete";
       connectionState = "new";
@@ -87,7 +95,7 @@ try {
       onconnectionstatechange = null;
       ontrack = null;
       addTrack() {}
-      createDataChannel() {}
+      createDataChannel() { return new FilmChannel(); }
       async createOffer() { return { type: "offer", sdp: "v=0 film offer" }; }
       async setLocalDescription(d: RTCSessionDescriptionInit) { this.localDescription = d; }
       async setRemoteDescription() {}

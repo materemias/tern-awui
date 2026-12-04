@@ -90,11 +90,12 @@ try {
   await seen.waitFor({ state: "detached", timeout: 5000 });
   await sleep(1300);
   await tap(sheet.locator(".wd-back"));
-  await until(async () => (await sheet.locator(".g-on_me").count()) === 0, "nothing left on you", 5000);
+  await until(async () => (await sheet.locator(".g-on_me .wrow-main", { hasText: "checkout tax" }).count()) === 0, "the review off you", 5000);
   await sleep(1600);
 
+  // Snooze 1d takes only a wait on you: Anna's review, past its deadline, gets a day more.
   caption("Set aside", "Not today? Snooze it a day.");
-  await tap(sheet.locator(".wrow-main", { hasText: "nightly backups" }));
+  await tap(sheet.locator(".wrow-main", { hasText: "offline notes" }));
   const snooze = sheet.locator(".wd-bar button", { hasText: "Snooze 1d" });
   await snooze.waitFor({ timeout: 5000 });
   await sleep(1400);

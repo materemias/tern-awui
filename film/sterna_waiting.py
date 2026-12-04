@@ -1,5 +1,5 @@
 # The workflow film's stand-in for Sterna's `sterna_waiting.py`: four set-aside
-# sessions, one on you, and the commands the phone sends (`list`, `mark-seen`, `snooze`, `seen`),
+# sessions, two on you, and the commands the phone sends (`list`, `mark-seen`, `snooze`, `seen`),
 # answered as the real CLI does: one JSON object on stdout, with the new view after a change, which
 # is also written to waiting_view.json in its state folder. The take points the server at it with
 # STERNA_WAITING. Standard library only; the server runs it with `python3`.
@@ -19,10 +19,11 @@ def at(minutes: float) -> str:
     return (NOW + timedelta(minutes=minutes)).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-def wait(id, kind, label, summary, ball, state="waiting", mark="⏳", due=None, reason=None, outcome=None):
+def wait(id, kind, label, summary, ball, state="waiting", mark="⏳", due=None, reason=None, outcome=None, overdue=False):
+    # Snooze 1d takes only what is on you, and never a When I have time wait, as Sterna's `snoozable` says.
     return {"id": id, "kind": kind, "label": label, "summary": summary, "ball": ball, "state": state, "mark": mark,
-            "due_at": due, "reason": reason, "outcome": outcome, "overdue": False, "has_prompt": False, "repeat": None,
-            "created_at": at(-300)}
+            "due_at": due, "reason": reason, "outcome": outcome, "overdue": overdue, "has_prompt": False, "repeat": None,
+            "created_at": at(-300), "snoozable": ball == "on_me" and kind != "later"}
 
 
 def session(id, project, title, ball, waits, **more):
@@ -65,9 +66,13 @@ def first_rows() -> list:
             note="If the restore passes, drop the old snapshots.",
         ),
         session(
-            "film-post", "blog", "\uf040 POST: Draft offline notes post", "on_someone",
-            [wait("w-anna", "something", "Anna's review", "Anna's review of the draft", "on_someone")],
-            waiting_for="Anna's review of the draft", set_aside_at=at(-60 * 26),
+            "film-post", "blog", "\uf040 POST: Draft offline notes post", "on_me",
+            [wait("w-anna", "something", "Anna's review", "Anna's review of the draft", "on_me", mark="⏰", due=at(-90),
+                  outcome="overdue", overdue=True)],
+            outcome="overdue", headline="⏰ Anna's review overdue", threads=["⏰ Anna's review of the draft"],
+            waiting_for="Anna's review of the draft", due_at=at(-90), set_aside_at=at(-60 * 26),
+            history=[{"at": at(-60 * 26), "kind": "set_aside", "text": "Set aside: Anna reviews the draft"}],
+            on_you=[{"id": "w-anna", "label": "Anna's review", "mark": "⏰", "text": "past its deadline", "report": None}],
         ),
         session(
             "film-cart", "storefront", "\U000f011c UI: Review the new cart screens", "on_my_time",
@@ -127,10 +132,22 @@ def main(args: list) -> int:
         row["history"].append({"at": at(0), "kind": "seen", "text": "Seen from the phone"})
     elif command == "snooze":
         w = next(w for w in row["waits"] if w["id"] == opt(args, "--wait"))
-        due = datetime.fromisoformat((w["due_at"] or at(0)).replace("Z", "+00:00")) + timedelta(days=1)
-        w["due_at"] = row["due_at"] = due.isoformat(timespec="seconds").replace("+00:00", "Z")
-        row["threads"] = [f"⏳ {w['label'].lower()} tomorrow at {due.astimezone():%H:%M}"]
-        row["history"].append({"at": at(0), "kind": "snoozed", "text": f"Snoozed the {w['label'].lower()} for a day"})
+        if not w["snoozable"]:
+            print(json.dumps({"ok": False, "error": f"{w['id']} isn't on you"}))
+            return 2
+        until = NOW + timedelta(days=1)
+        if w["state"] == "waiting":
+            # Overdue: only the deadline moves, and the wait goes back to what it waits on.
+            w.update(overdue=False, ball="on_someone" if w["kind"] == "something" else "on_machine", mark="⏳")
+        else:
+            # What came is hidden until then: only the clock holds it.
+            w.update(state="snoozed", ball="on_timer", mark="⏲")
+        w.update(due_at=until.isoformat(timespec="seconds").replace("+00:00", "Z"), outcome=None, snoozable=False)
+        row["on_you"] = [o for o in row["on_you"] if o["id"] != w["id"]]
+        row["threads"] = [f"{w['mark']} {w['summary']}", *row["still_waiting"]]
+        row.update(outcome=None, headline=None, still_waiting=[], unseen=False, ball=w["ball"], due_at=w["due_at"])
+        local = until.astimezone()
+        row["history"].append({"at": at(0), "kind": "snoozed", "text": f"Snoozed until {local:%b} {local.day} {local:%H:%M}"})
     elif command == "seen":
         row["unseen"] = False
     else:
