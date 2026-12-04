@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">tern-awui+</string>
+    <string name="setup_intro">Enter the address of your tern-awui server, as you open it on the phone over Tailscale. The app registers this phone so an omp agent can call you, then asks for the permissions a call needs.</string>
+    <string name="setup_url_hint">https://my-desktop.tailnet.ts.net:4380/</string>
+    <string name="setup_connect">Connect</string>
+    <string name="setup_connecting">Registering this phone…</string>
+    <string name="setup_bad_url">Enter an https:// address.</string>
+    <string name="setup_failed">Could not register: %1$s</string>
+    <string name="load_failed">Could not open %1$s\n%2$s</string>
+    <string name="retry">Retry</string>
+    <string name="change_server">Change server</string>
+    <string name="shortcut_server">Server</string>
+    <string name="channel_incoming">Incoming calls</string>
+    <string name="channel_incoming_muted">Muted incoming calls</string>
+    <string name="channel_ongoing">Ongoing call</string>
+    <string name="caller_default">omp</string>
+    <string name="incoming_label">omp is calling</string>
+    <string name="answer">Answer</string>
+    <string name="decline">Decline</string>
+    <string name="mute">Mute</string>
+    <string name="muted">Muted</string>
+    <string name="desk">I\'m at my desk</string>
+    <string name="desk_short">At my desk</string>
+    <string name="close">Close</string>
+    <string name="connecting">Connecting…</string>
+    <string name="call_with_omp">Call with omp</string>
+    <string name="call_state_answered">Answered on another device</string>
+    <string name="call_state_declined">Declined</string>
+    <string name="call_state_missed">Missed</string>
+    <string name="call_state_desk">Taken at the desk</string>
+    <string name="call_state_cancelled">The agent cancelled the call</string>
+    <string name="answer_failed">Could not answer: %1$s</string>
+</resources>

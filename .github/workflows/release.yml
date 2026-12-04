@@ -27,6 +27,25 @@ jobs:
       - run: bun run typecheck
       - run: bun test lib web test/install omp-extension/tern-mobile.test.ts
       - run: bun build.ts
+      # The phone app, signed with the release key from the repository secrets; every release carries it.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: platforms;android-36 build-tools;36.0.0
+      - name: Build the Android app
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          TERN_AWUI_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          [ -n "$KEYSTORE_BASE64" ] && [ -n "$TERN_AWUI_KEYSTORE_PASSWORD" ] || { echo "ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD secrets are required"; exit 1; }
+          export TERN_AWUI_KEYSTORE="$RUNNER_TEMP/release.keystore"
+          trap 'rm -f "$TERN_AWUI_KEYSTORE"' EXIT
+          echo "$KEYSTORE_BASE64" | base64 -d > "$TERN_AWUI_KEYSTORE"
+          (cd android && ./gradlew --no-daemon assembleRelease)
+          cp android/app/build/outputs/apk/release/app-release.apk "tern-awui-plus-${GITHUB_REF_NAME#v}.apk"
       - name: Release from CHANGELOG.md
         env:
           GH_TOKEN: ${{ github.token }}
@@ -34,7 +53,7 @@ jobs:
           v="${GITHUB_REF_NAME#v}"
           awk -v v="$v" '$0 ~ "^## "v" " {f=1; next} /^## /{f=0} f' CHANGELOG.md > notes.md
           grep -q '[^[:space:]]' notes.md || { echo "CHANGELOG.md has no notes under '## $v'"; exit 1; }
-          gh release create "$GITHUB_REF_NAME" --title "tern-awui $v" --notes-file notes.md --verify-tag
+          gh release create "$GITHUB_REF_NAME" --title "tern-awui $v" --notes-file notes.md --verify-tag "tern-awui-plus-$v.apk"
 
   sync:
     if: github.ref_type == 'branch'

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_settings"
+        android:shortcutId="server"
+        android:shortcutShortLabel="@string/shortcut_server">
+        <intent
+            android:action="io.github.materemias.ternawui.SETTINGS"
+            android:targetClass="io.github.materemias.ternawui.MainActivity"
+            android:targetPackage="io.github.materemias.ternawui" />
+    </shortcut>
+</shortcuts>

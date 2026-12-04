@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="launcher_background">#FCF0DE</color>
+    <color name="incoming_background">#101418</color>
+    <color name="answer">#1E9E4A</color>
+    <color name="decline">#D93025</color>
+    <color name="secondary_action">#3A4048</color>
+</resources>
