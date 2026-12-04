@@ -1,10 +1,10 @@
 // A session's subagents: omp writes each `task` subagent's transcript next to the session's own,
 // in the folder named like the transcript without `.jsonl`: `<stamp>_<id>/<AgentName>.jsonl`.
-// The folder also holds advisor transcripts (`__advisor.<model>.jsonl`), tool logs and the
-// subagents' results (`.md`), which aren't subagents.
+// The folder also holds advisor transcripts (`__advisor.<model>.jsonl`), tool logs, the
+// subagents' results (`.md`) and omp's log of file edits (`changes.jsonl`), which aren't subagents.
 
-import { lstatSync, readdirSync, statSync, type Stats } from "node:fs";
-import { join } from "node:path";
+import { closeSync, lstatSync, openSync, readdirSync, readSync, statSync, type Stats } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import type { BunFile } from "bun";
 import { arr, num, obj, str, type Obj } from "./json";
 import { SUBAGENT_NAME } from "./subagent-name";
@@ -23,9 +23,54 @@ export function subagentFile(transcript: string, name: string): string | null {
   return validSubagentName(name) ? join(subagentDir(transcript), `${name}.jsonl`) : null;
 }
 
-/** Whether `path` is a regular file: a missing file, a folder or a symlink (which could lead out of the folder) isn't. */
-export function regularFile(path: string): boolean {
-  return lstatSync(path, { throwIfNoEntry: false })?.isFile() === true;
+/** A transcript's first row: omp's session row, or a title row (255 bytes) and then the session row. */
+const SESSION_ROW = '{"type":"session"';
+const TITLE_ROW = '{"type":"title"';
+/** Enough of a file's start for both rows' beginnings. */
+const HEAD_BYTES = 4096;
+/**
+ * Each file's verdict by folder and name, kept for the file it was read from: rows, once written,
+ * stay. Undecided (`undefined`) files keep their size, so they are read again only once they grow.
+ * `subagentNames` drops the names its folder no longer lists, and a folder that is gone.
+ */
+const heads = new Map<string, Map<string, { dev: number; ino: number; size: number; transcript: boolean | undefined }>>();
+
+/** How many files' verdicts are kept, across folders. */
+export const headsCached = (): number => [...heads.values()].reduce((n, m) => n + m.size, 0);
+
+/**
+ * Whether `path` is a regular file that starts as omp's transcripts do. Only its first HEAD_BYTES
+ * are read, once per file; one still being written counts once its session row has begun.
+ */
+export function isTranscript(path: string): boolean {
+  const st = lstatSync(path, { throwIfNoEntry: false });
+  if (!st?.isFile()) return false;
+  const dir = dirname(path);
+  const name = basename(path);
+  const known = heads.get(dir)?.get(name);
+  if (known && known.dev === st.dev && known.ino === st.ino && (known.transcript !== undefined || known.size === st.size)) return known.transcript ?? false;
+  const bytes = Buffer.alloc(Math.min(HEAD_BYTES, st.size));
+  let read = 0;
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, "r");
+    read = readSync(fd, bytes, 0, bytes.length, 0);
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+  let head: string | undefined = bytes.subarray(0, read).toString();
+  if (head.startsWith(TITLE_ROW)) {
+    const end = head.indexOf("\n");
+    head = end === -1 ? undefined : head.slice(end + 1); // the title row isn't whole yet
+  }
+  // Too short: not decided yet, read again once the file grows.
+  const transcript = head === undefined || head.length < SESSION_ROW.length ? undefined : head.startsWith(SESSION_ROW);
+  let folder = heads.get(dir);
+  if (!folder) heads.set(dir, (folder = new Map()));
+  folder.set(name, { dev: st.dev, ino: st.ino, size: st.size, transcript });
+  return transcript ?? false;
 }
 
 /** The subagents with a transcript in `dir`; none when it doesn't exist (yet). */
@@ -34,12 +79,18 @@ export function subagentNames(dir: string): string[] {
   try {
     files = readdirSync(dir);
   } catch {
+    heads.delete(dir);
     return [];
+  }
+  const folder = heads.get(dir);
+  if (folder) {
+    const listed = new Set(files);
+    for (const name of folder.keys()) if (!listed.has(name)) folder.delete(name);
   }
   return files
     .filter((f) => f.endsWith(".jsonl"))
     .map((f) => f.slice(0, -".jsonl".length))
-    .filter((n) => validSubagentName(n) && regularFile(join(dir, `${n}.jsonl`)));
+    .filter((n) => validSubagentName(n) && isTranscript(join(dir, `${n}.jsonl`)));
 }
 
 /** A running background job as the bridge reports it; `agent` names a subagent. */

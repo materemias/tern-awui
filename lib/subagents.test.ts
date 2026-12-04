@@ -6,6 +6,8 @@ import { T0, Transcript, call, text } from "../test/fixtures";
 import {
   assistantSummary,
   countSubagents,
+  headsCached,
+  isTranscript,
   listSubagents,
   scanSubagent,
   subagentDir,
@@ -89,6 +91,48 @@ describe("subagent names and files", () => {
     ];
     expect(countSubagents(dir, jobs)).toBe(3);
     expect(countSubagents(`${root}/missing`, jobs)).toBe(2);
+  });
+
+  test("omp's edit log isn't a subagent; a transcript counts once its session row begins, after a title row or without one", () => {
+    const dir = `${root}/heads`;
+    mkdirSync(dir);
+    writeFileSync(`${dir}/A.jsonl`, finished().text());
+    writeFileSync(
+      `${dir}/changes.jsonl`,
+      '{"type":"change","at":1796379645985,"agent":"Main","tool":"edit","path":"/w/deploy/prod.yml","base":"2z-100","edit":[[3,3,["  replicas: 3"]]],"sum":"33oh"}\n',
+    );
+    const [title, session, ...rest] = working().lines();
+    writeFileSync(`${dir}/B.jsonl`, `${title}\n`);
+    expect(subagentNames(dir)).toEqual(["A"]);
+    expect(countSubagents(dir, [])).toBe(1);
+    appendFileSync(`${dir}/B.jsonl`, `${session}\n`);
+    writeFileSync(`${dir}/C.jsonl`, [session, ...rest].join("\n") + "\n");
+    expect(subagentNames(dir).sort()).toEqual(["A", "B", "C"]);
+  });
+
+  test("verdicts are kept only for files the folder still lists, and none for a folder that is gone", () => {
+    const dir = `${root}/bounded`;
+    mkdirSync(dir);
+    const before = headsCached();
+    for (const n of ["A", "B", "C"]) writeFileSync(`${dir}/${n}.jsonl`, finished().text());
+    expect(subagentNames(dir).sort()).toEqual(["A", "B", "C"]);
+    expect(headsCached()).toBe(before + 3);
+    renameSync(`${dir}/B.jsonl`, `${root}/bounded-B.jsonl`);
+    expect(subagentNames(dir).sort()).toEqual(["A", "C"]);
+    expect(headsCached()).toBe(before + 2);
+    renameSync(dir, `${root}/bounded-gone`);
+    expect(subagentNames(dir)).toEqual([]);
+    expect(headsCached()).toBe(before);
+  });
+
+  test("an undecided file is read again once it grows", () => {
+    const dir = `${root}/undecided`;
+    mkdirSync(dir);
+    const [title, session] = working().lines();
+    writeFileSync(`${dir}/A.jsonl`, title);
+    expect(isTranscript(`${dir}/A.jsonl`)).toBe(false);
+    appendFileSync(`${dir}/A.jsonl`, `\n${session}\n`);
+    expect(isTranscript(`${dir}/A.jsonl`)).toBe(true);
   });
 });
 
