@@ -4,7 +4,7 @@
 // subagents' results (`.md`) and omp's log of file edits (`changes.jsonl`), which aren't subagents.
 
 import { closeSync, lstatSync, openSync, readdirSync, readSync, statSync, type Stats } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import type { BunFile } from "bun";
 import { arr, num, obj, str, type Obj } from "./json";
 import { SUBAGENT_NAME } from "./subagent-name";
@@ -45,7 +45,7 @@ export const headsCached = (): number => [...heads.values()].reduce((n, m) => n 
 export function isTranscript(path: string): boolean {
   const st = lstatSync(path, { throwIfNoEntry: false });
   if (!st?.isFile()) return false;
-  const dir = dirname(path);
+  const dir = resolve(path, "..");
   const name = basename(path);
   const known = heads.get(dir)?.get(name);
   if (known && known.dev === st.dev && known.ino === st.ino && (known.transcript !== undefined || known.size === st.size)) return known.transcript ?? false;
@@ -79,10 +79,10 @@ export function subagentNames(dir: string): string[] {
   try {
     files = readdirSync(dir);
   } catch {
-    heads.delete(dir);
+    heads.delete(resolve(dir));
     return [];
   }
-  const folder = heads.get(dir);
+  const folder = heads.get(resolve(dir));
   if (folder) {
     const listed = new Set(files);
     for (const name of folder.keys()) if (!listed.has(name)) folder.delete(name);

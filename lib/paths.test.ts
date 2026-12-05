@@ -82,7 +82,8 @@ describe("migrateConfigDir", () => {
     expect(lines).toEqual([`[dry-run] move ${legacy()} to ${current()}, linking the old path to it`]);
   });
 
-  test("a failed rename moves nothing, logs why once, and the config stays usable in the legacy folder", () => {
+  // Windows ignores a folder's mode bits, so chmod can't make the rename fail there.
+  test.skipIf(process.platform === "win32")("a failed rename moves nothing, logs why once, and the config stays usable in the legacy folder", () => {
     fresh();
     chmodSync(join(home, ".config"), 0o500);
     const lines: string[] = [];
