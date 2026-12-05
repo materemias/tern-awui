@@ -66,9 +66,9 @@ describe("locateWaitingCli", () => {
 });
 
 test("waitingViewFile follows the CLI's state folder", () => {
-  expect(waitingViewFile({}, "/h")).toBe("/h/.local/state/sterna/waiting_view.json");
-  expect(waitingViewFile({ XDG_STATE_HOME: "/s" }, "/h")).toBe("/s/sterna/waiting_view.json");
-  expect(waitingViewFile({ XDG_STATE_HOME: "relative" }, "/h")).toBe("/h/.local/state/sterna/waiting_view.json");
+  expect(waitingViewFile({}, "/h")).toBe(join("/h", ".local", "state", "sterna", "waiting_view.json"));
+  expect(waitingViewFile({ XDG_STATE_HOME: "/s" }, "/h")).toBe(join("/s", "sterna", "waiting_view.json"));
+  expect(waitingViewFile({ XDG_STATE_HOME: "relative" }, "/h")).toBe(join("/h", ".local", "state", "sterna", "waiting_view.json"));
 });
 
 const session = (id: string, ball = "on_machine") => ({ session_id: id, title: id, ball, line: "", waits: [{ id: "w1", ball, summary: `about ${id}` }] });

@@ -2,7 +2,7 @@
 
 import { closeSync, constants, fstatSync, lstatSync, openSync, statSync, type Stats } from "node:fs";
 import { createHash } from "node:crypto";
-import { dirname, extname, isAbsolute, resolve } from "node:path";
+import { dirname, extname, isAbsolute, resolve, sep } from "node:path";
 import { marked } from "marked";
 import { arr, num, obj, str, type Obj } from "./json";
 import { legacyAskHtml, parseAskForm, type AskField } from "./ask-form";
@@ -320,7 +320,7 @@ function localImagePath(href: string, dir?: string, localDir?: string): string |
       const file = resolve(localDir, decodeURIComponent(href.slice("local://".length).replace(/[?#].*$/s, "")));
       // Only paths inside the session's folder as written: a lexical check, so a symlinked folder
       // in it can still lead elsewhere (as an absolute path in a reply may anyway).
-      return file.startsWith(`${resolve(localDir)}/`) ? file : null;
+      return file.startsWith(`${resolve(localDir)}${sep}`) ? file : null;
     } catch {
       return null;
     }

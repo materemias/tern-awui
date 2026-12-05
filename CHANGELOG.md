@@ -5,6 +5,7 @@
 ### Fixes
 
 - On Windows, the subagent list forgets transcripts that left a session folder.
+- On Windows, `local://` images in replies show.
 
 ## 0.15.0 (2026-12-04)
 

@@ -33,8 +33,8 @@ jobs:
       - run: bun test --coverage
       - run: bun build.ts
 
-  # macOS and Windows have never run natively; these jobs report problems without blocking merges
-  # until they pass reliably. The server and browser suites rely on bash fakes and Linux tools.
+  # The platform code on macOS and Windows; the server and browser suites rely on bash fakes and Linux tools.
+  # A Windows failure fails the run; macOS still only reports, until its timing-sensitive tests are steady.
   other-os:
     name: ${{ matrix.os }} (platform code)
     strategy:
@@ -42,7 +42,7 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    continue-on-error: true
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
