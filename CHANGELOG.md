@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.15.1 (2026-12-06)
+
 ### Fixes
 
 - On Windows, the subagent list forgets transcripts that left a session folder.
