@@ -86,6 +86,22 @@ describe("raw HTML", () => {
     expect(root.querySelector("div, iframe")).toBeNull();
     expect(root.textContent).toContain("<iframe");
   });
+
+  test("a plain <img> shows its picture, its local path mapped and its size kept", () => {
+    const src = `/api/blob/${"a".repeat(64)}?type=image%2Fpng`;
+    const root = document.createElement("div");
+    root.innerHTML = renderMarkdown('<img src="../shot.png" alt="A &quot;shot&quot;" width="50%">\n\nAnd <img src=x.png height=120 /> inline.', { "../shot.png": src });
+    const imgs = [...root.querySelectorAll("img")];
+    expect(imgs.map((i) => [i.getAttribute("src"), i.getAttribute("alt")])).toEqual([[src, 'A "shot"'], ["x.png", ""]]);
+    expect(imgs.map((i) => i.getAttribute("style"))).toEqual(["width:50%", "height:120px"]);
+  });
+
+  test("an <img> with a script source or a size that is not a length loses them", () => {
+    const root = dom('<img src="javascript:alert(1)" width="1;background:url(x)">');
+    const img = root.querySelector("img")!;
+    expect(img.getAttribute("src")).toBeNull();
+    expect(img.getAttribute("style")).toBeNull();
+  });
 });
 
 describe("figures", () => {

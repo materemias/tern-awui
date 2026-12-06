@@ -1,15 +1,27 @@
 import { marked } from "marked";
 import DOMPurify from "dompurify";
+import { htmlImage } from "../lib/html-image";
 
-// Raw HTML in agent output is shown as text, never parsed. Transcripts carry text from
-// web pages and mail, so the rendered HTML is also sanitized: a `javascript:` link
-// tapped here would run with this page's shell-control rights.
+// Raw HTML in agent output is shown as text, never parsed, except a plain `<img>` (src, alt, title,
+// width, height only), which omp's agents use to show a picture. Transcripts carry text from web
+// pages and mail, so the rendered HTML is also sanitized: a `javascript:` link tapped here would
+// run with this page's shell-control rights.
 const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+const escapeAttr = (s: string) => escapeHtml(s).replace(/"/g, "&quot;");
+/** The parse in progress's local image URLs: `marked.parse` is synchronous, so one is enough. */
+let parseSources: Record<string, string> | undefined;
 marked.use({
   gfm: true,
   breaks: true,
   renderer: {
-    html: ({ text }) => escapeHtml(text),
+    html: ({ text, block }) => {
+      const img = htmlImage(text);
+      if (!img) return escapeHtml(text);
+      const src = parseSources && Object.hasOwn(parseSources, img.src) ? parseSources[img.src] : img.src;
+      const size = (["width", "height"] as const).flatMap((side) => (img[side] ? [`${side}:${img[side]}${/\d$/.test(img[side]) ? "px" : ""}`] : []));
+      const tag = `<img src="${escapeAttr(src)}" alt="${escapeAttr(img.alt)}"${img.title ? ` title="${escapeAttr(img.title)}"` : ""}${size.length ? ` style="${size.join(";")}"` : ""}>`;
+      return block ? `<p>${tag}</p>\n` : tag;
+    },
     // omp's figures: ```svg drawn inline (the sanitizer drops scripts and handlers), ```mermaid
     // left as its source, which <Markdown> swaps for the diagram once the mermaid chunk loads.
     code: ({ text, lang }) => {
@@ -42,15 +54,20 @@ function purify(): typeof DOMPurify {
   return purifier;
 }
 
-/** Agent and note markdown as safe HTML. */
+/** Agent and note markdown as safe HTML; `imageSources` maps local image paths, markdown or `<img>`, to served URLs. */
 export function renderMarkdown(text: string, imageSources?: Record<string, string>): string {
-  const html = marked.parse(text, {
-    async: false,
-    walkTokens: imageSources ? (token) => {
-      if (token.type === "image" && Object.hasOwn(imageSources, token.href)) token.href = imageSources[token.href];
-    } : undefined,
-  });
-  return purify().sanitize(html, { ALLOWED_URI_REGEXP: SAFE_URI });
+  parseSources = imageSources;
+  try {
+    const html = marked.parse(text, {
+      async: false,
+      walkTokens: imageSources ? (token) => {
+        if (token.type === "image" && Object.hasOwn(imageSources, token.href)) token.href = imageSources[token.href];
+      } : undefined,
+    });
+    return purify().sanitize(html, { ALLOWED_URI_REGEXP: SAFE_URI });
+  } finally {
+    parseSources = undefined;
+  }
 }
 
 /** Tern's colored capture: <pre> and styled <span>s; scripts and links are stripped. */

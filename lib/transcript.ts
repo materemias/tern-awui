@@ -6,6 +6,7 @@ import { dirname, extname, isAbsolute, resolve, sep } from "node:path";
 import { marked } from "marked";
 import { arr, num, obj, str, type Obj } from "./json";
 import { legacyAskHtml, parseAskForm, type AskField } from "./ask-form";
+import { htmlImage } from "./html-image";
 import { toolFacts } from "./tool-facts";
 
 /** Only the tail of a transcript is read: older entries never reach the phone. */
@@ -251,15 +252,16 @@ export class TranscriptImages {
   }
 
   /**
-   * The local images `text`'s markdown embeds, as `[href, file, /api/blob/… src]`. Absolute paths
-   * always; with `dir`, also relative ones (`docs/shot.png`) resolved against it, as a README's are.
+   * The local images `text`'s markdown embeds, as markdown images or lone `<img>` tags, as
+   * `[href, file, /api/blob/… src]`. Absolute paths always; with `dir`, also relative ones
+   * (`docs/shot.png`) resolved against it, as a README's are against its folder.
    */
   private async resolveAll(text: string, dir?: string, localDir?: string): Promise<[href: string, file: string, src: string][]> {
     const files = new Map<string, string>();
     marked.walkTokens(marked.lexer(text), (token) => {
-      if (token.type !== "image") return;
-      const file = localImagePath(token.href, dir, localDir);
-      if (file) files.set(token.href, file);
+      const href = token.type === "image" ? token.href : token.type === "html" ? htmlImage(token.text)?.src : undefined;
+      const file = href && localImagePath(href, dir, localDir);
+      if (file) files.set(href, file);
     });
     const found: [string, string, string][] = [];
     for (const [href, file] of files) {
@@ -281,15 +283,17 @@ export class TranscriptImages {
     return !!reference && src === `/api/blob/${reference.hash}?type=${encodeURIComponent(reference.type)}`;
   }
 
-  /** `localDir`: the session's `local://` folder, where omp keeps the files a reply names `local://<name>`. */
-  async attach(chat: { entries: ChatEntry[] }, localDir?: string): Promise<{ entries: ChatEntry[] }> {
+  /**
+   * `localDir`: the session's `local://` folder, where omp keeps the files a reply names `local://<name>`;
+   * `cwd`: the session's folder, which relative image paths in a reply start from.
+   */
+  async attach(chat: { entries: ChatEntry[] }, localDir?: string, cwd?: string): Promise<{ entries: ChatEntry[] }> {
     // Each reply's images, kept as `[href, file, src]` for the recheck below: a `local://` href isn't its file's path.
     const files = new Map<Extract<ChatEntry, { role: "assistant" }>, [string, string, string][]>();
     for (const entry of chat.entries) {
-      if (entry.role !== "assistant" || !entry.text.includes("!")) continue;
+      if (entry.role !== "assistant" || !/!|<img/i.test(entry.text)) continue;
       delete entry.imageSources;
-      // In replies an image's href is its absolute path, or `local://<name>`.
-      const found = await this.resolveAll(entry.text, undefined, localDir);
+      const found = await this.resolveAll(entry.text, cwd, localDir);
       if (found.length) files.set(entry, found);
     }
     // A single oversized transcript must not emit hashes already evicted from the authority index.
@@ -302,7 +306,7 @@ export class TranscriptImages {
 
   /** An opened markdown file's embedded images: absolute paths, and paths relative to the file. */
   async doc(text: string, path: string): Promise<Record<string, string> | undefined> {
-    if (!text.includes("![")) return undefined;
+    if (!/!\[|<img/i.test(text)) return undefined;
     // Many references in one file must not emit hashes already evicted from the authority index.
     const found = (await this.resolveAll(text, dirname(path))).filter(([, file, src]) => this.current(file, src));
     return found.length ? Object.fromEntries(found.map(([href, , src]) => [href, src])) : undefined;
@@ -310,9 +314,10 @@ export class TranscriptImages {
 }
 
 /**
- * The file a markdown image `href` names. Without `dir` (assistant replies): an absolute path, as
- * written. With `dir` (an opened file): an absolute or relative path, percent-decoded, its
- * `?query`/`#fragment` dropped, relative ones against `dir`; never a scheme, `//host` or `#…`.
+ * The file an image `href` names: `local://<name>` in `localDir`; without `dir`, an absolute path
+ * as written; with `dir` (the reply's session folder, an opened file's folder), an absolute or
+ * relative path, percent-decoded, its `?query`/`#fragment` dropped, relative ones against `dir`;
+ * never a scheme, `//host` or `#…`.
  */
 function localImagePath(href: string, dir?: string, localDir?: string): string | null {
   if (localDir && href.startsWith("local://")) {

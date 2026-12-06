@@ -6,6 +6,7 @@
 
 - On Windows, the subagent list forgets transcripts that left a session folder.
 - On Windows, `local://` images in replies show.
+- Pictures a reply shows with `<img>` render, including paths relative to the session's folder.
 
 ## 0.15.0 (2026-12-04)
 

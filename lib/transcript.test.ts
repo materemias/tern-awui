@@ -182,6 +182,24 @@ describe("assistant markdown image transport", () => {
     expect(restored?.bytes.subarray(0, PNG.byteLength)).toEqual(new Uint8Array(PNG));
     for (const path of paths.slice(1)) expect((await cache.get(srcHash(sources[path])))?.bytes.byteLength).toBe(14 * 1024 * 1024);
   });
+
+  test("a reply's lone <img> tags resolve, relative ones against the session folder; markup with handlers does not", async () => {
+    const cache = new TranscriptImages();
+    const cwd = `${dir}/project/sub`;
+    mkdirSync(cwd, { recursive: true });
+    writeFileSync(`${dir}/project/up.png`, PNG);
+    writeFileSync(`${cwd}/here.png`, PNG);
+    const md = [
+      '<img src="../up.png" alt="Portrait">',
+      `Inline <img src='${cwd}/here.png' width="200"> too.`,
+      '<img src="here.png" onerror="alert(1)">',
+      '<img src="https://example.test/a.png" alt="remote">',
+    ].join("\n\n");
+    const sources = only((await cache.attach(chat(md), undefined, cwd)).entries, "assistant")[0].imageSources!;
+    expect(Object.keys(sources)).toEqual(["../up.png", `${cwd}/here.png`]);
+    // Without the session folder only the absolute path resolves.
+    expect(Object.keys(only((await cache.attach(chat(md))).entries, "assistant")[0].imageSources!)).toEqual([`${cwd}/here.png`]);
+  });
 });
 
 describe("parseChat turns", () => {

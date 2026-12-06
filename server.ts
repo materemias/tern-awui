@@ -217,7 +217,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     const item = await findItem(pane);
     if (stopped) return;
     const title = sessionTitle(item);
-    const entries = sessionId ? ((await readChat(sessionId, 20))?.entries ?? []) : [];
+    const entries = sessionId ? ((await readChat(sessionId, 20, item?.cwd))?.entries ?? []) : [];
     if (stopped) return;
     // As the row: the open question first, then the tool approval, then the reply.
     const last = kind === "blocked" ? entries.findLast((e) => e.role === "ask") : undefined;
@@ -1338,10 +1338,10 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
 
   /**
    * Local images go onto a copy of each entry: a shared parse stays image-free, and every delivery
-   * rechecks the image files (one overwritten in place gets its new hash).
+   * rechecks the image files (one overwritten in place gets its new hash). `cwd`: the session's folder.
    */
-  function withImages(chat: { entries: ChatEntry[] }, transcript: string | null): Promise<{ entries: ChatEntry[] }> {
-    return transcriptImages.attach({ entries: chat.entries.map((e) => ({ ...e })) }, transcript ? localDirOf(transcript) : undefined);
+  function withImages(chat: { entries: ChatEntry[] }, transcript: string | null, cwd: string | undefined): Promise<{ entries: ChatEntry[] }> {
+    return transcriptImages.attach({ entries: chat.entries.map((e) => ({ ...e })) }, transcript ? localDirOf(transcript) : undefined, cwd);
   }
 
   /** A session's `local://` folder: beside its transcript, named like it without `.jsonl`. Its subagents share it. */
@@ -1356,19 +1356,19 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
    * it by. Only entries that got images are serialised again: their hashes can change between
    * deliveries; every other entry is the parse's own, unchanged.
    */
-  async function chatToSend(parsed: { entries: ChatEntry[] } | null, transcript: string | null): Promise<{ chat: { entries: ChatEntry[] }; keys: ChatKeys }> {
+  async function chatToSend(parsed: { entries: ChatEntry[] } | null, transcript: string | null, cwd: string | undefined): Promise<{ chat: { entries: ChatEntry[] }; keys: ChatKeys }> {
     if (!parsed) return { chat: { entries: [] }, keys: { rest: "{}", entries: [] } };
     let shared = parsedKeys.get(parsed);
     if (!shared) parsedKeys.set(parsed, (shared = chatKeys(parsed)));
     const base = shared;
-    const chat = await withImages(parsed, transcript);
+    const chat = await withImages(parsed, transcript, cwd);
     const entries = chat.entries.map((e, i) => (e.role === "assistant" && e.imageSources ? JSON.stringify(e) : base.entries[i]));
     return { chat, keys: { rest: JSON.stringify({ ...chat, entries: undefined }), entries } };
   }
 
-  async function readChat(sessionId: string, limit: number): Promise<{ entries: ChatEntry[] } | null> {
+  async function readChat(sessionId: string, limit: number, cwd: string | undefined): Promise<{ entries: ChatEntry[] } | null> {
     const chat = await parseSessionChat(sessionId, limit);
-    return chat && withImages(chat, transcriptPath(sessionId));
+    return chat && withImages(chat, transcriptPath(sessionId), cwd);
   }
 
   /** A session's recent conversation for a voice call's model (`voiceContext`); "" when the transcript is slow to read. */
@@ -1756,7 +1756,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
 
   /** Answers the pending ask dialog by typing its keys (see `answerSteps`); `omp`: the pane's omp release, "" if unknown. */
   async function answer(block: string, item: Item, body: Obj, omp: string): Promise<string | null> {
-    const chat = item.agent ? await readChat(item.agent.sessionId, 80) : null;
+    const chat = item.agent ? await readChat(item.agent.sessionId, 80, item.cwd) : null;
     const ask = chat?.entries.findLast((e) => e.role === "ask");
     if (ask?.role !== "ask") return "this question is no longer open";
     const last = appliedAnswers.get(block);
@@ -1934,7 +1934,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
                 const etag = st ? `${file}:${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}` : "none";
                 if (etag !== lastDetail) {
                   // No bridge speaks for a subagent: its file's last entry is its leaf.
-                  const sent = await chatToSend(file ? await sharedRead(`chat:${file}`, etag, () => readChatFile(file, "", 80)) : null, transcript);
+                  const sent = await chatToSend(file ? await sharedRead(`chat:${file}`, etag, () => readChatFile(file, "", 80)) : null, transcript, item?.cwd);
                   lastDetail = etag;
                   sendChat(sent);
                 }
@@ -1960,7 +1960,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
               if (etag !== lastDetail) {
                 const sessionId = item.agent.sessionId;
                 // Keyed by session: sessions without a transcript yet all have no path.
-                const sent = await chatToSend(await sharedRead(`chat:session:${sessionId}`, etag, () => parseSessionChat(sessionId, 80)), path);
+                const sent = await chatToSend(await sharedRead(`chat:session:${sessionId}`, etag, () => parseSessionChat(sessionId, 80)), path, item.cwd);
                 lastDetail = etag;
                 sendChat(sent);
               }
