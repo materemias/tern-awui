@@ -120,18 +120,20 @@ EOF
   sendFcm?: ServerOptions["sendFcm"];
   /** How long after a usage limit's reset an in-process server sends a scheduled continue; its own default when unset. */
   continueAfterMs?: number;
+  /** The latest tern-awui release an in-process server learns of; without it, no update check runs. */
+  latestRelease?: ServerOptions["latestRelease"];
   /** The in-process server, while it runs. */
   handle?: ServerHandle;
 
-  /** The server's environment: this sandbox's HOME, fake tern/omp first on PATH, two allowed logins. */
+  /** The server's environment: this sandbox's HOME, fake tern/omp first on PATH, two allowed logins, no update check. */
   env(extraEnv: Record<string, string> = {}): Record<string, string> {
     return isolatedEnv(this.home, { PATH: `${this.home}/bin:${process.env.PATH}`, TERN_FAKE_DIR: this.home,
-      TERN_AWUI_ALLOW: ` ${this.login}, second@example.test `, ...extraEnv });
+      TERN_AWUI_ALLOW: ` ${this.login}, second@example.test `, TERN_AWUI_UPDATE_CHECK: this.latestRelease ? "on" : "off", ...extraEnv });
   }
 
   async start(extraEnv: Record<string, string> = {}) {
     if (this.subprocess || this.server !== DEFAULT_SERVER) return this.spawn(extraEnv);
-    this.handle = startServer({ env: this.env({ TERN_AWUI_PORT: "0", ...extraEnv }), home: this.home, dist: this.dist, sendNotification: this.sendNotification, sendFcm: this.sendFcm, continueAfterMs: this.continueAfterMs });
+    this.handle = startServer({ env: this.env({ TERN_AWUI_PORT: "0", ...extraEnv }), home: this.home, dist: this.dist, sendNotification: this.sendNotification, sendFcm: this.sendFcm, continueAfterMs: this.continueAfterMs, latestRelease: this.latestRelease });
     this.base = `http://127.0.0.1:${this.handle.port}`;
   }
 

@@ -5,6 +5,7 @@
 import type { Agent, ApprovalView, Ask, BtwHistoryRecord, CatalogModel, ChangedFile, ChatEntry, Closed, Item, Job, LimitView, Live, Role, StretchState, Subagent, TernSession, WaitingRow } from "./api";
 import type { Wait } from "../lib/waiting-view";
 import type { Companion } from "../lib/companions";
+import { version } from "../package.json";
 
 export type DemoSession = {
   item: Item;
@@ -849,6 +850,15 @@ export const PHONE_CALL = {
   hello: "Halló?",
   spoken: "Hi, it's omp about api-server. Production is dropping requests because four workers can't keep up. May I raise them to eight?",
 };
+
+/**
+ * The demo always has a newer release out: the next minor after this build's, so the dock's About
+ * shows its dot. It doesn't exist yet, so What's new opens the releases list.
+ */
+export const UPDATE = (() => {
+  const [major, minor] = version.split(".").map(Number);
+  return { version, latest: `${major}.${minor! + 1}.0`, url: "https://github.com/materemias/tern-awui/releases" };
+})();
 
 /** What google-services.json would give the Call app; no Firebase project is behind it. */
 export const FIREBASE = { projectId: "tern-awui-demo", appId: "1:000000000000:android:0000000000000000", apiKey: "demo-key", senderId: "000000000000" };

@@ -1,10 +1,13 @@
-// The About window, opened from the dock: the app's name, version and repository, then the projects
-// it works best with, each with what it adds here, whether the desktop has it installed
-// (`/api/companions`, read when the window opens) and its README's install steps. It installs
-// nothing itself: installing runs commands on the desktop, which the web app never does.
+// The About window, opened from the dock: the app's name, version and repository, a newer release
+// when the server knows of one (the dock's About carries a dot then), then the projects it works
+// best with, each with what it adds here, whether the desktop has it installed (`/api/companions`,
+// read when the window opens) and its README's install steps. It installs nothing itself:
+// installing runs commands on the desktop, which the web app never does.
 import { useEffect, useState } from "preact/hooks";
 import { version } from "../package.json";
 import type { Companion, CompanionId } from "../lib/companions";
+import type { Install, State } from "./api";
+import { updateCommand } from "./lib";
 
 const REPO = "https://github.com/materemias/tern-awui";
 
@@ -45,7 +48,7 @@ function Status({ found }: { found: boolean | undefined }) {
 }
 
 /** A bottom sheet on a phone, a dialog on the desktop. Escape, ×, Back and a tap beside it close. */
-export function About({ onClose }: { onClose: () => void }) {
+export function About({ onClose, update, install }: { onClose: () => void; update: State["update"]; install: Install }) {
   const [found, setFound] = useState<Found>(null);
   useEffect(() => {
     let open = true;
@@ -103,6 +106,19 @@ export function About({ onClose }: { onClose: () => void }) {
             <a href={REPO} target="_blank" rel="noopener" title="tern-awui's repository on GitHub">
               github.com/materemias/tern-awui
             </a>
+            {update && (
+              <div class="about-update">
+                <p>
+                  <b>{update.latest} is out</b> (this desktop runs {update.version}).{" "}
+                  <a href={update.url} target="_blank" rel="noopener" title={`tern-awui ${update.latest}'s release notes on GitHub`}>
+                    What's new
+                  </a>
+                </p>
+                <p>Update on the desktop, in a terminal:</p>
+                <code>{updateCommand(install)}</code>
+                <p>Tern's palette also offers <i>tern-awui: Update</i> once its plugin has seen the release.</p>
+              </div>
+            )}
           </section>
           <h3 class="sheet-sec">Works best with</h3>
           {found === null && <p class="sheet-sec-note">Checking what the desktop has…</p>}

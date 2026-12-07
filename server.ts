@@ -45,6 +45,8 @@ import { callRefusal, DEFAULT_CALL_RULES, parseCallHistory, parseCallRules, with
 import { fcmSender, parseServiceAccount, type FcmMessage, type FcmSend } from "./lib/fcm";
 import { ANDROID_PACKAGE, firebaseOptions } from "./lib/firebase-config";
 import { CONTINUE_AFTER_MS, CONTINUE_TEXT, limitKind, resetFromMessage, resetFromUsage, type LimitView } from "./lib/usage-limit";
+import { githubRelease, UpdateCheck, type Release, type Update } from "./lib/update-check";
+import { version as VERSION } from "./package.json";
 
 const DOC_MAX_BYTES = 512 * 1024;
 /** This checkout. The phone shows it in the command that (re)installs the extension. */
@@ -117,6 +119,8 @@ export type ServerOptions = {
   sendFcm?: FcmSend;
   /** How long after a usage limit resets a scheduled continue goes, so it doesn't race the provider's clock; a minute by default. */
   continueAfterMs?: number;
+  /** Asks for tern-awui's latest release; GitHub's by default, none with `TERN_AWUI_UPDATE_CHECK=off`. */
+  latestRelease?: () => Promise<Release>;
 };
 
 export type ServerHandle = {
@@ -825,6 +829,8 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
       /** The fix is a PowerShell command. */
       windows: boolean;
     };
+    /** A newer tern-awui release than this server's: the dock's About shows a dot, About says how to update. */
+    update: Update | null;
   };
 
   const factsCache = new Map<string, Facts>();
@@ -1094,6 +1100,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
       at: Date.now(),
       app,
       extension: { ...extension.install(), path: INSTALLED_EXTENSION, repo: REPO, windows: process.platform === "win32" },
+      update: updates.update,
     };
   }
 
@@ -1128,7 +1135,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     if (!view) {
       const rows = rowKeys(s);
       const order: [string, string[]][] = s.projects.map((p) => [p.name, p.items.map((i) => i.block)]);
-      view = { rows, order, key: `${JSON.stringify([order, s.counts, s.roles, s.ternSessions, s.extension, s.badge, s.app])}\0${[...rows.values()].join("\0")}` };
+      view = { rows, order, key: `${JSON.stringify([order, s.counts, s.roles, s.ternSessions, s.extension, s.badge, s.app, s.update])}\0${[...rows.values()].join("\0")}` };
       stateViews.set(s, view);
     }
     return view;
@@ -1169,6 +1176,9 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     changed: wakeStreams,
     onMe: (fresh) => void notifyWaiting(fresh).catch((error) => console.error("push failed", error)),
   });
+
+  const updates = new UpdateCheck({ version: VERSION, latest: options.latestRelease ?? githubRelease, changed: invalidateState });
+  if (env.TERN_AWUI_UPDATE_CHECK !== "off") updates.start();
 
   /** The running `tern events`, killed by `stop`. */
   let ternEvents: Subprocess | null = null;
@@ -2652,6 +2662,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     for (const timer of appointmentTimers.values()) clearTimeout(timer);
     historyWatcher?.close();
     waiting.stop();
+    updates.stop();
     distWatcher?.close();
     callConfigWatcher?.close();
     for (const finish of [...openStreams]) finish();

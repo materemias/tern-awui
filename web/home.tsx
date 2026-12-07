@@ -961,12 +961,17 @@ export function Home({
             </svg>
             <span class="dock-label">Guide</span>
           </button>
-          <button class="dock-btn about-btn" onClick={() => setAboutOpen(true)} title="About tern-awui and the tools it works best with">
+          <button
+            class="dock-btn about-btn"
+            onClick={() => setAboutOpen(true)}
+            title={state.update ? `tern-awui ${state.update.latest} is out: About says how to update` : "About tern-awui and the tools it works best with"}
+          >
             <svg viewBox="0 0 20 20" aria-hidden="true">
               <circle cx="10" cy="10" r="7.5" fill="none" stroke="currentColor" stroke-width="1.4" />
               <path d="M10 9v5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
               <circle cx="10" cy="6.3" r=".9" fill="currentColor" />
             </svg>
+            {state.update && <i class="dock-dot" aria-hidden="true" />}
             <span class="dock-label">About</span>
           </button>
         </footer>
@@ -976,7 +981,7 @@ export function Home({
       {sheet}
       {shareSheet}
       {waitingPopup}
-      {aboutOpen && <About onClose={closeAbout} />}
+      {aboutOpen && state && <About onClose={closeAbout} update={state.update} install={state.extension} />}
       {(exitHint || toast) && <div class="toast">{exitHint ? "Press back again to exit" : toast}</div>}
     </div>
   );

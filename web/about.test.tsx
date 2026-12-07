@@ -26,7 +26,7 @@ afterEach(() => {
 });
 
 async function mount() {
-  await act(() => render(<About onClose={() => closed++} />, root));
+  await act(() => render(<About onClose={() => closed++} update={null} install={{ status: "ok", path: "/x", target: "", repo: "/r", windows: false }} />, root));
   await act(() => settle());
 }
 const status = (id: string) => root.querySelector(`.about-companion[data-id="${id}"] .about-status`);

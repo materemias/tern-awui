@@ -27,6 +27,7 @@ import {
   OPEN_TURN_REPLY,
   PHONE_CALL,
   REPLIES,
+  UPDATE,
   ROLES,
   TERN_SESSIONS,
   VOICE,
@@ -153,6 +154,7 @@ export class DemoServer {
       at: this.clock.now(),
       app: "",
       extension: { status: "ok", path: `${HOME}/.omp/agent/extensions/tern-mobile.ts`, target: "", repo: `${HOME}/code/tern-awui`, windows: false },
+      update: UPDATE,
     };
   }
 

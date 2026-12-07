@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Features
+
+- A dot on the dock's About when a newer tern-awui is out; About names it, links What's new and shows how to update.
+
 ## 0.15.1 (2026-12-06)
 
 ### Fixes

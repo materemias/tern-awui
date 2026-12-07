@@ -119,6 +119,16 @@ function inRepo(install: Install, ...steps: string[]): string {
   return [`cd ${shellArg(install.repo, install.windows)}`, ...steps].join(install.windows ? "; " : " && ");
 }
 
+/**
+ * The README's update, run in the checkout; the Tern palette's "tern-awui: Update" runs the same.
+ * PowerShell 5.1 has no `&&`, and `;` runs on after a failure, so each step there waits on `$?`.
+ */
+export function updateCommand(install: Install): string {
+  const cd = `cd ${shellArg(install.repo, install.windows)}`;
+  if (!install.windows) return [cd, "git pull --ff-only", "bun install", "bun install.ts"].join(" && ");
+  return `${cd}; if ($?) { git pull --ff-only; if ($?) { bun install; if ($?) { bun install.ts } } }`;
+}
+
 /** What to tell the user, the command that fixes it, and whether a Reload button can (omp's `/restart`). */
 export type Notice = { text: string; command: string | null; reload: boolean };
 

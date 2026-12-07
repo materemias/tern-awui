@@ -191,6 +191,7 @@ export function state(items: Item[], over: Partial<State> = {}): State {
     at: 0,
     app: "",
     extension: { status: "ok", path: "/x", target: "", repo: "/r", windows: false },
+    update: null,
     ...over,
   };
 }

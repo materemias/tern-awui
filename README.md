@@ -27,7 +27,7 @@ I built it for how I work. Tern stays open on the desktop, tern-awui sits next t
 - **omp can call you.** An agent with an emergency rings your Android phone ([more below](#omp-can-call-you)).
 - **Notifications.** A push when a session finishes or needs you, and an unread count on the app icon.
 - **Waiting.** With [Sterna](https://github.com/materemias/sterna), the sessions you set aside in Tern, grouped by who holds the next step, with **Done** and **Snooze**.
-- **And more.** Model, effort and role switching, the context gauge, rewind, `/btw`, subagents, swiping between sessions, sharing from other Android apps, continuing after a usage limit resets, plain terminals and Tern notes. [How it works](docs/architecture.md#features-in-detail) has every feature in detail.
+- **And more.** Model, effort and role switching, the context gauge, rewind, `/btw`, subagents, swiping between sessions, sharing from other Android apps, continuing after a usage limit resets, plain terminals and Tern notes. A dot on **About** says when a newer tern-awui is out. [How it works](docs/architecture.md#features-in-detail) has every feature in detail.
 
 <details>
 <summary>Screenshots</summary>
@@ -182,7 +182,8 @@ What it does protect against, and why, is in [how it works](docs/architecture.md
 - The extension uses some omp internals, so a new omp version can turn single features off until the extension catches up. Answering `ask` forms needs omp 18.18.3 or newer.
 - Voice calls need an omp newer than 18.13.3 signed in to OpenAI Codex. A call stays on the phone that started it and ends when you leave the session. With the screen off, Android mutes the microphone, so use the black screen instead.
 - Calls from the agent need an Android phone and a Firebase project; there is no iPhone app.
-- Parking, the update check and some Tern session features need the Tern plugin the installer links. After a `git pull`, `tern plugin reload tern-awui` loads the new one.
+- Parking, the desktop's update toast and palette commands, and some Tern session features need the Tern plugin the installer links. After a `git pull`, `tern plugin reload tern-awui` loads the new one.
+- The server asks GitHub for the latest release twice a day; `TERN_AWUI_UPDATE_CHECK=off` stops it.
 - Waiting needs Sterna on the desktop.
 
 The details, per feature and omp version, are in [how it works](docs/architecture.md#limits).

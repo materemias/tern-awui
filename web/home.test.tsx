@@ -526,6 +526,26 @@ describe("Home", () => {
     }
   });
 
+  test("a newer release puts a dot on the dock's About, and About says what is out and how to update", async () => {
+    await mount([item()]);
+    expect(root.querySelector(".dock .about-btn .dock-dot")).toBeNull();
+    const update = { version: "0.15.1", latest: "0.16.0", url: "https://github.com/materemias/tern-awui/releases/tag/v0.16.0" };
+    await act(() => FakeEventSource.last.emit("state", state([item()], { update })));
+    expect(root.querySelector(".dock .about-btn .dock-dot")).not.toBeNull();
+    expect(root.querySelector(".dock .about-btn")?.getAttribute("title")).toContain("0.16.0 is out");
+    await click(root.querySelector(".dock .about-btn"));
+    expect(root.querySelector(".about-update")?.textContent).toContain("0.16.0 is out (this desktop runs 0.15.1)");
+    expect(root.querySelector<HTMLAnchorElement>(".about-update a")?.href).toBe(update.url);
+    expect(root.querySelector(".about-update code")?.textContent).toBe("cd /r && git pull --ff-only && bun install && bun install.ts");
+    // Windows PowerShell 5.1 has no `&&`: each step runs only after the one before succeeded.
+    const windows = { status: "ok" as const, path: "/x", target: "", repo: "C:\\code\\tern-awui", windows: true };
+    await act(() => FakeEventSource.last.emit("state", state([item()], { update, extension: windows })));
+    expect(root.querySelector(".about-update code")?.textContent).toBe("cd C:\\code\\tern-awui; if ($?) { git pull --ff-only; if ($?) { bun install; if ($?) { bun install.ts } } }");
+    await act(() => FakeEventSource.last.emit("state", state([item()])));
+    expect(root.querySelector(".dock .about-btn .dock-dot")).toBeNull();
+    expect(root.querySelector(".about-update")).toBeNull();
+  });
+
   test("on a phone, a session step opens a session; an optional step with nothing to show is skipped", async () => {
     await mountGuide([item({ block: "5" }), item({ block: "7", status: "blocked" })], false);
     const next = () => click(root.querySelector(".guide-card .primary"));

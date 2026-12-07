@@ -4,6 +4,7 @@ export type { Closed } from "../lib/closed";
 export type { Waiting, WaitingRow } from "../lib/waiting-view";
 export type { LimitView } from "../lib/usage-limit";
 import type { ChangedFile } from "../lib/transcript";
+import type { Update } from "../lib/update-check";
 export type { ChangedFile };
 import { launchTarget } from "./lib";
 
@@ -101,6 +102,8 @@ export type State = {
   app: string;
   /** The extension file omp loads (`<omp dir>/extensions/tern-mobile.ts`) against this checkout. */
   extension: Install;
+  /** A newer tern-awui release than the server's (`version`), with its page; null while none is known. */
+  update: Update | null;
 };
 /**
  * `ok`: a link to the checkout's file or an identical copy; `missing`; `stale`: a copy that differs;

@@ -10,6 +10,7 @@ import { startServer } from "../server";
 import { Events, Extension, Sandbox, item, until } from "./server-harness";
 import { Transcript } from "./fixtures";
 import type { PushSubscription, RequestOptions } from "web-push";
+import { version as PACKAGE_VERSION } from "../package.json";
 
 const SERVER = `${import.meta.dir}/../server.ts`;
 
@@ -218,6 +219,38 @@ describe.skipIf(process.platform === "win32")("slow commands", () => {
     expect(Date.now() - started).toBeLessThan(7000);
     await s.stop();
   }, 10_000);
+});
+
+describe("update check", () => {
+  const s = new Sandbox();
+  afterAll(() => s.close());
+
+  test("a newer release reaches the list's state; the running one or a failed ask doesn't", async () => {
+    const version = PACKAGE_VERSION;
+    const [major, minor] = version.split(".").map(Number);
+    const latest = `${major}.${minor! + 1}.0`;
+    s.latestRelease = async () => ({ latest, url: `https://github.com/materemias/tern-awui/releases/tag/v${latest}` });
+    await s.start();
+    expect(await until(async () => (await s.state()).update, "update in the state")).toEqual({ latest, url: `https://github.com/materemias/tern-awui/releases/tag/v${latest}`, version });
+    await s.stop();
+    // Each read waits for the server's ask, so a wrong update would already be in the state.
+    for (const answer of [() => ({ latest: version, url: "u" }), () => { throw new Error("offline"); }]) {
+      const asked = Promise.withResolvers<void>();
+      s.latestRelease = async () => {
+        asked.resolve();
+        return answer();
+      };
+      const quiet = spyOn(console, "error").mockImplementation(() => {});
+      try {
+        await s.start();
+        await asked.promise;
+        expect((await s.state()).update).toBeNull();
+        await s.stop();
+      } finally {
+        quiet.mockRestore();
+      }
+    }
+  });
 });
 
 describe("static app", () => {
