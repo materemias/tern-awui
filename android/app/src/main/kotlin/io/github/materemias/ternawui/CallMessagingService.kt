@@ -8,6 +8,10 @@ import java.io.IOException
 class CallMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         val data = message.data
+        when (data["type"]) {
+            "notify" -> return SessionNotifier.show(this, data["tag"] ?: return, data["title"].orEmpty(), data["body"].orEmpty(), data["url"] ?: "/")
+            "notify-end" -> return SessionNotifier.drop(this, data["tag"] ?: return)
+        }
         val id = data["id"] ?: return
         when (data["type"]) {
             "call" -> {
@@ -20,6 +24,8 @@ class CallMessagingService : FirebaseMessagingService() {
                 else Log.i(TAG, "call $id arrived after its ring ended")
             }
             "call-end" -> CallNotifier.end(this, id)
+            "missed" -> CallNotifier.missed(this, id)
+            "missed-end" -> CallNotifier.dropMissed(this, id)
         }
     }
 

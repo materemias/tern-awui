@@ -2,8 +2,9 @@
 // from the sample data in demo-fixtures.ts, so the real app runs with no Tern, omp or server.
 // Prompts stream a canned reply as omp's would (`live`, then the `chat` entry); asks, approvals,
 // side questions and ✦ resolve; sessions start, close, park, rewind and resume; Waiting's taps,
-// a scripted voice call and an agent's phone call (answered by `?call=demo-call#/b/23`) behave. The
-// bell subscribes, but nothing is ever pushed (demo.test.ts keeps this list honest).
+// a scripted voice call, an agent's phone call (answered by `?call=demo-call#/b/23`) and a missed
+// one to call back or dismiss behave. The bell subscribes, but nothing is ever pushed (demo.test.ts
+// keeps this list honest).
 import type { Agent, AskField, ChangedFile, ChatEntry, ContextUse, Img, Item, LimitView, Run, State, Voice } from "./api";
 import { approvalQuestion, denyReason, STRETCH_BLOCK } from "../lib/bridge-state";
 import { CONTINUE_AFTER_MS, CONTINUE_TEXT } from "../lib/usage-limit";
@@ -25,6 +26,7 @@ import {
   FIREBASE,
   HOME,
   OPEN_TURN_REPLY,
+  MISSED_CALL,
   PHONE_CALL,
   REPLIES,
   UPDATE,
@@ -123,6 +125,8 @@ export class DemoServer {
   private waiting: DemoWaiting;
   /** The agent's call (`call_user`) from block 23, as the server keeps one: it rings until answered, declined or taken at the desk. */
   private phoneCall: { state: "ringing" | "answered" | "declined" | "desk"; ringUntil: number };
+  /** The missed call (MISSED_CALL): `listed` until its called-back voice call starts or it is dismissed; `calledBack` makes that voice call know why. */
+  private missedCall = { at: 0, listed: true, calledBack: false };
 
   constructor(readonly clock: Clock = realClock) {
     const now = clock.now();
@@ -137,6 +141,7 @@ export class DemoServer {
     this.closed = demoClosed(now);
     this.waiting = new DemoWaiting(now);
     this.phoneCall = { state: "ringing", ringUntil: now + PHONE_CALL.ringSeconds * 1000 };
+    this.missedCall.at = now - MISSED_CALL.agoMs;
   }
 
   state(): State {
@@ -154,6 +159,7 @@ export class DemoServer {
       at: this.clock.now(),
       app: "",
       extension: { status: "ok", path: `${HOME}/.omp/agent/extensions/tern-mobile.ts`, target: "", repo: `${HOME}/code/tern-awui`, windows: false },
+      missedCalls: this.missedCall.listed ? [this.missedView()] : [],
       update: UPDATE,
     };
   }
@@ -206,6 +212,10 @@ export class DemoServer {
       if (path === "/api/push/key") return json({ key: DEMO_PUSH_KEY });
       if (path === "/api/call/firebase") return json(FIREBASE);
       const phone = /^\/api\/call\/([A-Za-z0-9-]{1,64})$/.exec(path);
+      if (phone?.[1] === MISSED_CALL.id && this.missedCall.listed) {
+        const { id, block, title, reason, outcome, at, detail } = this.missedView();
+        return json({ id, block, title, reason, state: outcome, ringUntil: 0, missed: { at, outcome, detail } });
+      }
       if (phone) return phone[1] === PHONE_CALL.id ? json(this.callView()) : json({ error: "no such call" }, 404);
       const sub = /^\/api\/blocks\/(\d+)\/(subagents|btw-history)$/.exec(path);
       if (!sub) return json({ error: NOT_FOUND }, 404);
@@ -228,7 +238,18 @@ export class DemoServer {
     if (path.startsWith("/api/push/")) return json({ ok: true });
     // The Call app's FCM token: the demo has no Firebase project to ring it through, so it only confirms.
     if (path === "/api/call/devices") return str(body.token) ? json({ ok: true }) : json({ error: "bad token" }, 400);
-    const phoneAction = /^\/api\/call\/([A-Za-z0-9-]{1,64})\/(answer|decline|desk)$/.exec(path);
+    const phoneAction = /^\/api\/call\/([A-Za-z0-9-]{1,64})\/(answer|decline|desk|callback|dismiss)$/.exec(path);
+    if (phoneAction?.[2] === "callback" || phoneAction?.[2] === "dismiss") {
+      if (phoneAction[1] !== MISSED_CALL.id || !this.missedCall.listed) return json({ error: "no such missed call" }, 404);
+      // A callback stays listed until its voice call starts, as on the server.
+      if (phoneAction[2] === "callback") {
+        this.missedCall.calledBack = true;
+        return json({ block: MISSED_CALL.block });
+      }
+      this.missedCall.listed = false;
+      this.emitState();
+      return json({ ok: true });
+    }
     if (phoneAction) {
       if (phoneAction[1] !== PHONE_CALL.id) return json({ error: "no such call" }, 404);
       if (this.phoneCall.state !== "ringing") return json({ error: `the call was already ${this.phoneCall.state}` }, 409);
@@ -779,6 +800,14 @@ export class DemoServer {
     const at = (ms: number, fn: () => void) => this.after(s, ms, fn, s.callTimers);
     at(800, () => this.setVoice(s, { ...s.voice!, phase: "listening" }));
     const context = voiceContext(s.chat);
+    // Calling back the missed call: its voice call says why the agent called earlier.
+    if (str(body.call) === MISSED_CALL.id && s.item.block === MISSED_CALL.block && this.missedCall.calledBack && this.missedCall.listed) {
+      this.missedCall.listed = false;
+      this.emitState();
+      at(2000, () => this.setVoice(s, { ...s.voice!, user: PHONE_CALL.hello }));
+      at(2800, () => this.setVoice(s, { ...s.voice!, assistant: MISSED_CALL.spoken }));
+      return json({ sdp: VOICE.sdp, context, reason: MISSED_CALL.reason });
+    }
     // The page answering the agent's call: the demo has no Call app, so the page's start answers it.
     if (str(body.call) === PHONE_CALL.id && s.item.block === PHONE_CALL.block && (this.phoneCall.state === "ringing" || this.phoneCall.state === "answered")) {
       this.phoneCall.state = "answered";
@@ -803,6 +832,14 @@ export class DemoServer {
     const item = this.find(PHONE_CALL.block)?.item;
     const title = item ? `${item.tag ? `${item.tag}: ` : ""}${item.title}` : "omp";
     return { id: PHONE_CALL.id, block: PHONE_CALL.block, title, reason: PHONE_CALL.reason, state: this.phoneCall.state, ringUntil: this.phoneCall.ringUntil };
+  }
+
+  /** The missed call as the list shows it. */
+  private missedView() {
+    const item = this.find(MISSED_CALL.block)?.item;
+    const title = item ? `${item.tag ? `${item.tag}: ` : ""}${item.title}` : "omp";
+    const { id, block, reason, outcome, detail } = MISSED_CALL;
+    return { id, block, title, reason, at: this.missedCall.at, outcome, detail, callable: !!item?.live };
   }
 
   // ---------- shells, sessions and Closed ----------

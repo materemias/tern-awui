@@ -732,6 +732,21 @@ a.job:hover, .subagents-link:hover { background: var(--raise); }
 .ext-mark { flex: none; align-self: flex-start; display: grid; place-items: center; width: 15px; height: 15px; margin-top: 2px; border-radius: 50%; background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--warn); font: 700 10px/1 var(--mono); }
 .parked-mark { flex: none; align-self: flex-start; display: grid; place-items: center; width: 15px; height: 15px; margin-top: 2px; border: 1.3px solid var(--muted); border-radius: 4px; color: var(--muted); font: 700 10px/1 var(--mono); }
 
+/* Calls an agent placed that didn't reach the user, on top of the session list (web/missed-calls.tsx). */
+.missed { display: flex; flex-direction: column; gap: 8px; margin: 10px 12px 4px; }
+.missed-call { padding: 9px 11px 10px; border: 1px solid color-mix(in srgb, var(--blocked) 40%, var(--line)); border-radius: 10px; background: color-mix(in srgb, var(--blocked) 7%, var(--panel)); }
+.missed-head { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 13.5px; }
+.missed-icon { flex: none; width: 16px; height: 16px; color: var(--blocked); }
+.missed-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.missed-when { flex: none; font-size: 12px; }
+.missed-reason { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; cursor: pointer; }
+.missed-reason.open { display: block; -webkit-line-clamp: none; }
+.missed-detail { margin: 4px 0 0; font-size: 12px; }
+.missed-actions { display: flex; gap: 8px; margin-top: 9px; }
+.missed-actions button { flex: 1; min-height: 40px; border: 1px solid var(--line); border-radius: 9px; background: var(--raise); font-weight: 600; }
+.missed-actions .missed-back { border-color: color-mix(in srgb, var(--working) 55%, var(--line)); color: var(--working); }
+.missed-actions button:disabled { opacity: .45; }
+
 /* Sheets: a bottom sheet on phones, capped in width and height everywhere so a desktop window
    gets a panel, not a full-width strip. */
 .sheet { max-width: 560px; margin: 0 auto; max-height: 85dvh; }

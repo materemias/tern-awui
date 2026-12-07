@@ -6,6 +6,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         CallNotifier.createChannels(this)
+        SessionNotifier.createChannel(this)
         Prefs.firebase(this)?.let { Registration.applyStored(this, it) }
     }
 }

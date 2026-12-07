@@ -44,11 +44,11 @@ I built it for how I work. Tern stays open on the desktop, tern-awui sits next t
 
 ## omp can call you
 
-An agent with an emergency, or one you asked to call, rings your Android phone like a real call and says which session and why. You answer on the lock screen without unlocking and talk to the session through omp's voice mode. **Mute** silences the ring until you can talk, and **I'm at my desk** stops it and brings the session to the front in Tern. You write when an agent may call, and the server enforces how often.
+An agent with an emergency, or one you asked to call, rings your Android phone like a real call and says which session and why. You answer on the lock screen without unlocking and talk to the session through omp's voice mode. **Mute** silences the ring until you can talk, and **I'm at my desk** stops it and brings the session to the front in Tern. You write when an agent may call, and the server enforces how often. A call that doesn't reach you, because you missed it or your limits held it back, waits as a missed call with the agent's whole message, and **Call back** starts the session's voice call when it suits you.
 
 [![An agent calls a locked Android phone: the call screen shows the session and why it calls, Mute silences the ring, the call is answered over the lock screen, the voice explains and its transcript appears, then the call is hung up](docs/call.gif)](docs/call.mp4)
 
-It takes the **tern-awui+** Android app, attached as an APK to every [release](https://github.com/materemias/tern-awui/releases/latest), and a free Firebase project of your own. [Phone calls from the agent](docs/phone-calls.md) walks through the setup in five steps. Between calls the app shows the web app, so it can replace the home screen shortcut.
+It takes the **tern-awui+** Android app, attached as an APK to every [release](https://github.com/materemias/tern-awui/releases/latest), and a free Firebase project of your own. [Phone calls from the agent](docs/phone-calls.md) walks through the setup in five steps. Between calls the app shows the web app and does everything the installed web app does, its session notifications and Share to included, so it can replace the home screen shortcut.
 
 There is no iOS app yet, and contributions are welcome. The server rings Android phones through FCM; an iPhone app would need CallKit and PushKit, with the server sending through APNs. [The setup page](docs/phone-calls.md#no-iphone-app-yet) lists what that involves.
 

@@ -31,4 +31,11 @@
     <string name="call_state_desk">Taken at the desk</string>
     <string name="call_state_cancelled">The agent cancelled the call</string>
     <string name="answer_failed">Could not answer: %1$s</string>
+    <string name="channel_missed">Missed calls</string>
+    <string name="you">You</string>
+    <string name="missed_refused">Not rung: your call limits</string>
+    <string name="missed_failed">Didn\'t reach the phone</string>
+    <string name="call_back">Call back</string>
+    <string name="dismiss">Dismiss</string>
+    <string name="channel_sessions">Sessions</string>
 </resources>

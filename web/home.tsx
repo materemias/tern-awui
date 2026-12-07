@@ -5,6 +5,7 @@ import { keepsTool, matchesWords, parseSearch } from "../lib/search";
 import { age, backStep, folderLabel, inTernSession, isOld, jobsSummary, launchTarget, listProjects, onList, parseStoredList, pickedTernSession, rowText, storedTernSession, TERN_SESSION_KEY, toggled } from "./lib";
 import { buzz, Dot, PiMark } from "./parts";
 import { ExtensionBanner } from "./extension";
+import { MissedCalls } from "./missed-calls";
 import { goBack, origins, useExitGuard, useNow, useStream } from "./hooks";
 import { PUSH_LABEL, permissionHelp, type PushState } from "./push";
 import { WaitingIcon, WaitingPopup, WaitingStrip } from "./waiting";
@@ -895,6 +896,7 @@ export function Home({
       <main class="list">
         {!state && <div class="empty">Connecting…</div>}
         {state && <ExtensionBanner install={state.extension} />}
+        {state && <MissedCalls calls={state.missedCalls} now={now} />}
         {projects.map((p) => {
           // A filter shows its matches even in collapsed projects.
           const shut = collapsed.has(p.name) && !needle;

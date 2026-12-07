@@ -11,7 +11,11 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
+import android.util.Base64
 import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
@@ -21,16 +25,32 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import androidx.annotation.RequiresApi
+import androidx.core.content.IntentCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
 import java.lang.ref.WeakReference
 
 /** The tern-awui web app in a WebView, with the native call bridge `window.TernAwuiAndroid`. */
 class MainActivity : Activity() {
     companion object {
         const val EXTRA_URL = "url"
+        /** A page of the server to show without reloading the app ([SessionNotifier]): only its `#` route is followed. */
+        const val EXTRA_OPEN = "open"
+        private const val SHARE_JS = "typeof window.ternAwuiShare === 'function' && window.ternAwuiShare()"
+        /** What a share may hand the page, all images together: past it the rest are left out, as the bridge passes one string. */
+        private const val SHARE_IMAGES_MAX = 10
+        private const val SHARE_BYTES_MAX = 12 * 1024 * 1024
         const val ACTION_SETTINGS = "io.github.materemias.ternawui.SETTINGS"
         private const val REQ_MIC = 1
         private const val REQ_FILE = 2
@@ -65,6 +85,16 @@ class MainActivity : Activity() {
     private var pendingMic: PermissionRequest? = null
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var backCallback: Any? = null
+    /** The page's full screen (the call's pocket mode), shown over everything with the system bars hidden; null when off. */
+    private var fullscreen: View? = null
+    /** What another app shared, until the page takes it (`takeShare()`). */
+    @Volatile
+    private var share: Intent? = null
+    /**
+     * A notification's route tapped while the page's call is on: leaving the session would hang it up
+     * (web/voice.tsx), so the app comes to the front on the call and follows the route once it ends.
+     */
+    private var pendingRoute: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -89,7 +119,10 @@ class MainActivity : Activity() {
         current = WeakReference(this)
         val url = callUrl(intent)
         if (url != null) takeCall(url)
-        web.loadUrl(url ?: saved)
+        // Reopened from Recents, the activity gets its last intent again: an old share or notification is done.
+        val fresh = (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0
+        if (fresh) keepShare(intent)
+        web.loadUrl(url ?: openUrl(intent)?.takeIf { fresh } ?: saved)
         if (intent.action == ACTION_SETTINGS) openSettings()
         val app = applicationContext
         Http.background { Registration.register(app, saved) }
@@ -99,9 +132,20 @@ class MainActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.action == ACTION_SETTINGS) return openSettings()
+        openUrl(intent)?.let { open ->
+            val route = "#${Uri.parse(open).encodedFragment.orEmpty()}"
+            if (callOn) pendingRoute = route else go(route)
+            return
+        }
+        if (keepShare(intent)) {
+            // During a call the share waits for its end: the picker would leave the session and hang up.
+            if (!callOn) web.evaluateJavascript(SHARE_JS, null)
+            return
+        }
         callUrl(intent)?.let {
             errorPanel.visibility = View.GONE
-            // The page's call ends with it; a new answer starts its own call-only mode.
+            // The page's call ends with it; a new answer starts its own call-only mode, and the old call's route is dropped.
+            pendingRoute = null
             setCallOnly(false)
             setCallOn(false)
             takeCall(it)
@@ -124,6 +168,58 @@ class MainActivity : Activity() {
     /** Only links into the configured server open here; another app may start this exported activity. */
     private fun callUrl(intent: Intent): String? =
         intent.getStringExtra(EXTRA_URL)?.takeIf { Prefs.sameOrigin(Uri.parse(it), server) }
+
+    /** As [callUrl], for a notification's page ([EXTRA_OPEN]). */
+    private fun openUrl(intent: Intent): String? =
+        intent.getStringExtra(EXTRA_OPEN)?.takeIf { Prefs.sameOrigin(Uri.parse(it), server) }
+
+    /** Keeps what another app shared for the page; true when [intent] is a share. */
+    private fun keepShare(intent: Intent): Boolean {
+        if (intent.action != Intent.ACTION_SEND && intent.action != Intent.ACTION_SEND_MULTIPLE) return false
+        share = intent
+        return true
+    }
+
+    /** A share as the page takes it: `{ title, text, images: [{ type, data }] }`, each image base64. */
+    private fun shareJson(intent: Intent): JSONObject {
+        val uris = if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
+            IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+        } else {
+            listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+        }
+        val images = JSONArray()
+        var left = SHARE_BYTES_MAX
+        for (uri in uris.take(SHARE_IMAGES_MAX)) {
+            val type = contentResolver.getType(uri)?.takeIf { it.startsWith("image/") } ?: continue
+            val bytes = try {
+                contentResolver.openInputStream(uri)?.use { readAtMost(it, left) }
+            } catch (e: IOException) {
+                Log.w(TAG, "could not read a shared image", e)
+                null
+            } catch (e: SecurityException) {
+                Log.w(TAG, "no access to a shared image", e)
+                null
+            } ?: continue
+            left -= bytes.size
+            images.put(JSONObject().put("type", type).put("data", Base64.encodeToString(bytes, Base64.NO_WRAP)))
+        }
+        return JSONObject()
+            .put("title", intent.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty())
+            .put("text", intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty())
+            .put("images", images)
+    }
+
+    /** All of [input], or null when it holds more than [max] bytes. */
+    private fun readAtMost(input: InputStream, max: Int): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(64 * 1024)
+        while (true) {
+            val n = input.read(buffer)
+            if (n < 0) return out.toByteArray()
+            if (out.size() + n > max) return null
+            out.write(buffer, 0, n)
+        }
+    }
 
     /** [url] is the call [openCall] opened: it starts in call-only mode. */
     private fun takeCall(url: String) {
@@ -162,6 +258,8 @@ class MainActivity : Activity() {
         web.settings.javaScriptEnabled = true
         web.settings.domStorageEnabled = true
         web.settings.mediaPlaybackRequiresUserGesture = false
+        // WebView scales text by the system font size by default, which Chrome (the PWA) doesn't: keep the two alike.
+        web.settings.textZoom = 100
         web.addJavascriptInterface(Bridge(), "TernAwuiAndroid")
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -216,6 +314,29 @@ class MainActivity : Activity() {
                     false
                 }
             }
+
+            /**
+             * The page's full screen (pocket mode during a call): WebView hands over the view to show, which
+             * covers the app with the system bars hidden until the page leaves it.
+             */
+            override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+                if (fullscreen != null) return callback.onCustomViewHidden()
+                fullscreen = view
+                (window.decorView as ViewGroup).addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    hide(WindowInsetsCompat.Type.systemBars())
+                }
+                if (Build.VERSION.SDK_INT >= 33) syncBack()
+            }
+
+            override fun onHideCustomView() {
+                val view = fullscreen ?: return
+                fullscreen = null
+                (window.decorView as ViewGroup).removeView(view)
+                WindowCompat.getInsetsController(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
+                if (Build.VERSION.SDK_INT >= 33) syncBack()
+            }
         }
     }
 
@@ -233,6 +354,8 @@ class MainActivity : Activity() {
     private fun setCallOn(on: Boolean) {
         if (on == callOn) return
         callOn = on
+        // As the page's screen wake lock, which WebView lacks: the call keeps the screen on.
+        if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (on) {
             if (micGranted()) CallService.start(this)
             return
@@ -248,7 +371,16 @@ class MainActivity : Activity() {
     private fun setCallState(state: String) {
         if (state == "on") callConnected = true
         setCallOn(state != "idle")
+        if (state != "idle") return
+        pendingRoute?.let {
+            pendingRoute = null
+            go(it)
+        }
+        if (share != null) web.evaluateJavascript(SHARE_JS, null)
     }
+
+    /** Shows [route] (`#/b/<block>`) without reloading the page. */
+    private fun go(route: String) = web.evaluateJavascript("location.hash = ${JSONObject.quote(route)}", null)
 
     /** Leaves call-only mode in the activity and the page, so the launcher reopens on the session. */
     private fun close() {
@@ -269,18 +401,19 @@ class MainActivity : Activity() {
     @SuppressLint("GestureBackNavigation")
     @Deprecated("Replaced by OnBackInvokedDispatcher on API 33+")
     override fun onBackPressed() {
-        if (callOnly) return
+        // Full screen: an edge swipe shows the bars instead of leaving the session (and its call).
+        if (callOnly || fullscreen != null) return
         if (web.canGoBack()) web.goBack() else moveTaskToBack(true)
     }
 
-    /** Back steps through the page's history, and does nothing in call-only mode, which has nowhere to go. */
+    /** Back steps through the page's history, and does nothing in call-only mode or full screen. */
     @RequiresApi(33)
     private fun syncBack() {
-        val want = callOnly || web.canGoBack()
+        val want = callOnly || fullscreen != null || web.canGoBack()
         val registered = backCallback as OnBackInvokedCallback?
         if (want == (registered != null)) return
         if (want) {
-            val callback = OnBackInvokedCallback { if (!callOnly) web.goBack() }
+            val callback = OnBackInvokedCallback { if (!callOnly && fullscreen == null) web.goBack() }
             backCallback = callback
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
         } else {
@@ -323,5 +456,13 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun beep() = CallService.beep()
+
+        /** What another app shared, once ([shareJson]); null when nothing waits. */
+        @JavascriptInterface
+        fun takeShare(): String? {
+            val intent = share ?: return null
+            share = null
+            return shareJson(intent).toString()
+        }
     }
 }

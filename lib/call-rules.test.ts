@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CALL_HISTORY_MAX, callRefusal, DEFAULT_CALL_RULES, parseCallHistory, parseCallRules, withCall } from "./call-rules";
+import { CALL_HISTORY_MAX, callRefusal, clockTime, DEFAULT_CALL_RULES, MISSED_MAX, parseCallHistory, parseCallRules, parseMissedCalls, withCall } from "./call-rules";
 import { firebaseOptions } from "./firebase-config";
 
 const MIN = 60_000;
@@ -24,21 +24,48 @@ describe("call.json", () => {
 describe("whether a call may ring", () => {
   test("a call rings with a phone, a service account, nothing ringing, and the limits kept", () => {
     expect(callRefusal(ready)).toBeNull();
-    expect(callRefusal({ ...ready, history: [now - 31 * MIN] })).toBeNull();
+    expect(callRefusal({ ...ready, history: [now - 11 * MIN] })).toBeNull();
   });
 
-  test("each rule refuses with a sentence the agent can relay", () => {
-    expect(callRefusal({ ...ready, ringing: true })).toBe("another call is ringing; only one call rings at a time");
-    expect(callRefusal({ ...ready, devices: 0 })).toContain("no phone is registered");
-    expect(callRefusal({ ...ready, serviceAccount: false })).toContain("no Firebase service account");
-    expect(callRefusal({ ...ready, history: [now - 12 * MIN - 5000] })).toBe("the last call was 12 minutes ago; calls need 30 minutes between them");
-    expect(callRefusal({ ...ready, rules: { ...DEFAULT_CALL_RULES, minMinutesBetween: 1 }, history: [now - 30_000] })).toBe("the last call was 0 minutes ago; calls need 1 minute between them");
+  test("each rule refuses with a sentence the agent can relay; only the user's limits list the call as missed", () => {
+    expect(callRefusal({ ...ready, ringing: true })).toEqual({ detail: "another call is ringing; only one call rings at a time", limit: true });
+    expect(callRefusal({ ...ready, devices: 0 })).toMatchObject({ detail: expect.stringContaining("no phone is registered"), limit: false });
+    expect(callRefusal({ ...ready, serviceAccount: false })).toMatchObject({ detail: expect.stringContaining("no Firebase service account"), limit: false });
+    const last = now - 4 * MIN - 5000;
+    expect(callRefusal({ ...ready, history: [last] })).toEqual({ detail: `the last call was 4 minutes ago; calls need 10 minutes between them, so the next can ring from ${clockTime(now + 6 * MIN, now)}`, limit: true });
+    expect(callRefusal({ ...ready, rules: { ...DEFAULT_CALL_RULES, minMinutesBetween: 1 }, history: [now - 30_000] })?.detail).toStartWith("the last call was 0 minutes ago; calls need 1 minute between them");
   });
 
-  test("the daily cap counts only the last 24 hours", () => {
+  test("the daily cap counts only the last 24 hours, and frees up when the oldest of them is a day old", () => {
     const rules = { ...DEFAULT_CALL_RULES, minMinutesBetween: 0, maxPerDay: 2 };
-    expect(callRefusal({ ...ready, rules, history: [now - 25 * 60 * MIN, now - 60 * MIN, now - MIN] })).toBe("2 calls in the last 24 hours already; the limit is 2 a day");
+    const day = 24 * 60 * MIN;
+    expect(callRefusal({ ...ready, rules, history: [now - 25 * 60 * MIN, now - 60 * MIN, now - MIN] })).toEqual({ detail: `2 calls in the last 24 hours already; the limit is 2 a day, so the next can ring from ${clockTime(now - 60 * MIN + day, now)}`, limit: true });
     expect(callRefusal({ ...ready, rules, history: [now - 25 * 60 * MIN, now - 26 * 60 * MIN, now - MIN] })).toBeNull();
+  });
+
+  test("when the gap and the cap both hold, the later of the two names when the next call can ring", () => {
+    const rules = { ...DEFAULT_CALL_RULES, minMinutesBetween: 10, maxPerDay: 2 };
+    expect(callRefusal({ ...ready, rules, history: [now - 60 * MIN, now - MIN] })?.detail).toBe(
+      `the last call was 1 minute ago; calls need 10 minutes between them; and 2 calls in the last 24 hours already; the limit is 2 a day, so the next can ring from ${clockTime(now + 23 * 60 * MIN, now)}`,
+    );
+  });
+
+  test("a time on another day says so", () => {
+    const late = new Date(2026, 11, 7, 23, 50).getTime();
+    expect(clockTime(late, late)).toBe("23:50");
+    expect(clockTime(late + 20 * MIN, late)).toBe("tomorrow 00:10");
+    expect(clockTime(late, late + 20 * MIN)).toBe("yesterday 23:50");
+  });
+});
+
+describe("call-missed.json", () => {
+  const missed = (over: object = {}) => ({ id: "c1", block: "3", sessionId: "s", title: "t", reason: "r", at: now - MIN, outcome: "missed", detail: "d", ...over });
+
+  test("keeps well-formed calls younger than a day, oldest first, the newest 20", () => {
+    expect(parseMissedCalls([missed({ id: "b", at: now - 2 * MIN }), missed({ id: "a", at: now - 3 * MIN })], now).map((m) => m.id)).toEqual(["a", "b"]);
+    expect(parseMissedCalls([missed({ at: now - 25 * 60 * MIN }), missed({ outcome: "answered" }), missed({ outcome: "toString" }), missed({ reason: 1 }), "x"], now)).toEqual([]);
+    const many = Array.from({ length: MISSED_MAX + 3 }, (_, i) => missed({ id: `c${i}`, at: now - MIN + i }));
+    expect(parseMissedCalls(many, now).map((m) => m.id)).toEqual(many.slice(3).map((m) => m.id));
   });
 });
 

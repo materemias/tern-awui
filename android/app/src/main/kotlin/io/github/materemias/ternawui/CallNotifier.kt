@@ -16,11 +16,12 @@ import androidx.core.app.Person
 import org.json.JSONObject
 import java.io.IOException
 
-/** The ringing notification of an incoming call, and the server calls that answer or decline it. */
+/** The ringing notification of an incoming call, the notification of a missed one, and the server calls that act on them. */
 object CallNotifier {
     const val CHANNEL_INCOMING = "incoming_calls"
     const val CHANNEL_MUTED = "incoming_calls_muted"
     const val CHANNEL_ONGOING = "ongoing_call"
+    const val CHANNEL_MISSED = "missed_calls"
     const val ACTION_ENDED = "io.github.materemias.ternawui.CALL_ENDED"
     const val EXTRA_ID = "id"
     const val EXTRA_BLOCK = "block"
@@ -28,11 +29,14 @@ object CallNotifier {
     const val EXTRA_TITLE = "title"
     const val EXTRA_REASON = "reason"
     private const val ID_RING = 1
+    private const val ID_MISSED = 2
     private const val ENDED_KEPT = 50
     private const val FETCH_RETRY_MS = 1_000L
     private const val FETCH_RETRY_FOR_MS = 5_000L
     private const val REPORT_ATTEMPTS = 3
     private const val REPORT_RETRY_FOR_MS = 10_000L
+    /** How long the server keeps a missed call (lib/call-rules.ts MISSED_KEEP_MS). */
+    private const val MISSED_KEEP_MS = 24 * 60 * 60 * 1000L
 
     /** Calls this process answered, declined or saw end, newest last: none of them may ring again. Lock it to use it. */
     private val ended = LinkedHashSet<String>()
@@ -74,8 +78,80 @@ object CallNotifier {
             ctx.getString(R.string.channel_ongoing),
             NotificationManager.IMPORTANCE_LOW,
         )
-        ctx.getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(ring, silent, ongoing))
+        val missed = NotificationChannel(
+            CHANNEL_MISSED,
+            ctx.getString(R.string.channel_missed),
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply { lockscreenVisibility = Notification.VISIBILITY_PRIVATE }
+        ctx.getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(ring, silent, ongoing, missed))
     }
+
+    /**
+     * Blocking: fetches a call that didn't reach the user, then shows it as a message, the whole reason
+     * readable when expanded, with Call back and Dismiss. A fetch that reaches no server is retried for up to
+     * 5 s; a call no longer on the missed list (called back or dismissed meanwhile) doesn't show.
+     */
+    fun missed(ctx: Context, id: String) {
+        val giveUp = System.currentTimeMillis() + FETCH_RETRY_FOR_MS
+        var call: JSONObject? = null
+        while (call == null) {
+            try {
+                call = Calls.fetch(ctx, id)
+            } catch (e: Http.Failure) {
+                Log.i(TAG, "missed call $id is gone (HTTP ${e.status})")
+                return
+            } catch (e: IOException) {
+                if (System.currentTimeMillis() + FETCH_RETRY_MS >= giveUp) {
+                    Log.w(TAG, "could not fetch missed call $id", e)
+                    return
+                }
+                Thread.sleep(FETCH_RETRY_MS)
+            }
+        }
+        val missed = call.optJSONObject("missed") ?: return
+        val server = Prefs.server(ctx) ?: return
+        val nm = NotificationManagerCompat.from(ctx)
+        if (!nm.areNotificationsEnabled()) {
+            Log.w(TAG, "notifications are off; missed call $id cannot show")
+            return
+        }
+        val title = Calls.title(ctx, call)
+        val reason = call.optString("reason")
+        val at = missed.optLong("at", System.currentTimeMillis())
+        val caller = Person.Builder().setName(title).build()
+        val user = Person.Builder().setName(ctx.getString(R.string.you)).build()
+        val label = when (missed.optString("outcome")) {
+            "refused" -> R.string.missed_refused
+            "failed" -> R.string.missed_failed
+            "declined" -> R.string.call_state_declined
+            else -> R.string.call_state_missed
+        }
+        val notification = NotificationCompat.Builder(ctx, CHANNEL_MISSED)
+            .setSmallIcon(R.drawable.ic_call)
+            .setStyle(NotificationCompat.MessagingStyle(user).addMessage(reason, at, caller))
+            .setContentTitle(title)
+            .setContentText(reason)
+            .setSubText(ctx.getString(label))
+            .setWhen(at)
+            .setShowWhen(true)
+            .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(page(ctx, 4, id, Calls.listUrl(server), MainActivity.EXTRA_OPEN))
+            .setAutoCancel(true)
+            // The server keeps a missed call for a day: its Call back answers 404 after that.
+            .setTimeoutAfter((at + MISSED_KEEP_MS - System.currentTimeMillis()).coerceAtLeast(1))
+            .addAction(R.drawable.ic_call, ctx.getString(R.string.call_back), page(ctx, 5, id, Calls.callbackUrl(server, id)))
+            .addAction(0, ctx.getString(R.string.dismiss), action(ctx, 6, id, CallActionReceiver.ACTION_DISMISS))
+            .build()
+        try {
+            nm.notify(id, ID_MISSED, notification)
+        } catch (e: SecurityException) {
+            Log.w(TAG, "notification permission missing", e)
+        }
+    }
+
+    /** Takes a missed call's notification away: it was called back or dismissed, here or on another device. */
+    fun dropMissed(ctx: Context, id: String) = NotificationManagerCompat.from(ctx).cancel(id, ID_MISSED)
 
     /**
      * Blocking: asks the server about the call, then rings once with the session title and reason until
@@ -225,6 +301,19 @@ object CallNotifier {
         val intent = Intent(ctx, CallActionReceiver::class.java).setAction(action).setIdentifier(id).putExtra(EXTRA_ID, id)
         return PendingIntent.getBroadcast(ctx, code, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
+
+    /**
+     * Opens [url], a page of the server, in the app; [id] keeps each call's intents apart. [extra]: `EXTRA_URL`
+     * loads the page (a call back starts its own call), `EXTRA_OPEN` only follows its route, which waits
+     * for a call on the page to end.
+     */
+    private fun page(ctx: Context, code: Int, id: String, url: String, extra: String = MainActivity.EXTRA_URL): PendingIntent {
+        val intent = Intent(ctx, MainActivity::class.java)
+            .setIdentifier(id)
+            .putExtra(extra, url)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        return PendingIntent.getActivity(ctx, code, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
 }
 
 /** `/api/call/<id>` endpoints. Every function blocks. */
@@ -247,6 +336,11 @@ object Calls {
         Http.post(ctx, path(id) + "/desk", timeoutMs = ACTION_TIMEOUT_MS)
     }
 
+    /** Takes a missed call off the list on the server and every phone. */
+    fun dismiss(ctx: Context, id: String) {
+        Http.post(ctx, path(id) + "/dismiss", timeoutMs = ACTION_TIMEOUT_MS)
+    }
+
     fun title(ctx: Context, call: JSONObject) =
         call.optString("title").takeIf { it.isNotBlank() } ?: ctx.getString(R.string.caller_default)
 
@@ -258,4 +352,11 @@ object Calls {
             .encodedFragment("/b/" + Uri.encode(block))
             .build()
             .toString()
+
+    /** The session list, where missed calls show on top. */
+    fun listUrl(server: String): String = Uri.parse(server).buildUpon().encodedFragment("/").build().toString()
+
+    /** The session list, which calls back [id] as it opens: the session's voice call starts as for an answered call. */
+    fun callbackUrl(server: String, id: String): String =
+        Uri.parse(server).buildUpon().appendQueryParameter("callback", id).encodedFragment("/").build().toString()
 }

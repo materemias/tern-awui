@@ -852,6 +852,20 @@ export const PHONE_CALL = {
 };
 
 /**
+ * A call the demo's limits refused 12 minutes before load (block 16): it waits on top of the list,
+ * where Call back opens its voice call as an answered call would, and Dismiss takes it away.
+ */
+export const MISSED_CALL = {
+  id: "demo-missed",
+  block: "16",
+  reason: "The release build failed on the bridge's protocol test after the dependency bump. Should I pin the old version and ship, or hold the release until the test is fixed?",
+  outcome: "refused" as const,
+  detail: "the last call was 4 minutes ago; calls need 10 minutes between them, so the next can ring from 15:10",
+  agoMs: 12 * 60_000,
+  spoken: "Hi, it's omp about tern-awui. I tried to call you earlier: the release build failed after the dependency bump. Pin the old version and ship, or hold it?",
+};
+
+/**
  * The demo always has a newer release out: the next minor after this build's, so the dock's About
  * shows its dot. It doesn't exist yet, so What's new opens the releases list.
  */

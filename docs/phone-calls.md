@@ -81,8 +81,8 @@ The app registers the phone with your server and then shows the tern-awui web ap
 {
   "when": "Call only when I explicitly asked you to call me in this situation, or when you find an emergency that needs my answer right now: a critical incident in a system (production down, data loss, live money at risk), an active attack or security breach, or another matter of the highest priority that can't wait until I'm back at my desk. Unless I asked for it, never call for routine questions, progress updates or finished work.",
   "ringSeconds": 45,
-  "minMinutesBetween": 30,
-  "maxPerDay": 4
+  "minMinutesBetween": 10,
+  "maxPerDay": 8
 }
 ```
 
@@ -91,7 +91,7 @@ The app registers the phone with your server and then shows the tern-awui web ap
 - `minMinutesBetween` is the shortest gap between two calls, 0 to 1440.
 - `maxPerDay` caps the calls in any 24 hours, 1 to 50.
 
-The server applies the three limits, not the model, and rings only one call at a time. Values out of range are clamped, and a missing key takes its default.
+The server applies the three limits, not the model, and rings only one call at a time. Values out of range are clamped, and a missing key takes its default. A call your limits stop doesn't get lost: it comes as a missed call you can call back (see [Missed calls](#missed-calls)).
 
 ## 5. Try it
 
@@ -120,7 +120,20 @@ The agent's `call_user` tool returns one outcome:
 | `failed` | No phone could be reached (FCM refused the send), or omp lost the tern-awui server. | only if a phone already rang |
 | `cancelled` | The agent's turn was stopped while the phone rang. | yes |
 
-After `declined`, `missed`, `refused`, `failed` or `cancelled`, the agent is told not to retry right away. It goes on with what it can do and leaves a written summary for you to find. After `at_desk` it doesn't call again.
+After `declined`, `missed`, `refused`, `failed` or `cancelled`, the agent is told not to retry right away. It goes on with what it can do and leaves a written summary for you to find. After `at_desk` it doesn't call again. A refusal by your limits tells the agent when the next call could ring.
+
+Every call an agent asks for, refused ones too, gets a line in `~/.config/tern-awui/call-log.jsonl`: when it was asked and settled, the session's title and folder, the reason, the outcome and its detail. To read it: `jq . ~/.config/tern-awui/call-log.jsonl`.
+
+## Missed calls
+
+A call that didn't reach you becomes a missed call: one your limits stopped, one nobody answered, one you declined, and one no phone took. The agent hears that you can call back.
+
+- **On the phone** a notification shows the session's name and the agent's whole message when you expand it, with **Call back** and **Dismiss**. A declined call gets no notification, since you just saw it. Without the tern-awui+ app, the web app's push notification tells you instead.
+- **In the app** missed calls show on top of the session list, with the same two buttons. Tap the message to read all of it.
+- **Call back** opens the session and starts its voice call, as if the phone had rung and you answered. The voice knows why it called and that you are calling back later, so it first checks whether the matter still stands. A callback doesn't count against your limits.
+- **Dismiss** takes the call off the list and off every phone's notifications.
+
+Missed calls stay for 24 hours. Once the session that called has closed, you can only dismiss them.
 
 ## Troubleshooting
 

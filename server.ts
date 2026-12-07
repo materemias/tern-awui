@@ -12,7 +12,7 @@ import { Database } from "bun:sqlite";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { readFile } from "node:fs/promises";
 import type { Server, ServerWebSocket, Subprocess } from "bun";
 import webpush, { type PushSubscription, type RequestOptions } from "web-push";
@@ -41,7 +41,7 @@ import { WaitingWatch } from "./lib/waiting";
 import { companions } from "./lib/companions";
 import { blockOf, rowId, WAITING_ACTIONS, type OnMe } from "./lib/waiting-view";
 import { writePrivateFile } from "./lib/private-file";
-import { callRefusal, DEFAULT_CALL_RULES, parseCallHistory, parseCallRules, withCall } from "./lib/call-rules";
+import { callRefusal, clockTime, DEFAULT_CALL_RULES, isMissedOutcome, MISSED_KEEP_MS, MISSED_MAX, parseCallHistory, parseCallRules, parseMissedCalls, withCall, type MissedCall, type MissedCallView } from "./lib/call-rules";
 import { fcmSender, parseServiceAccount, type FcmMessage, type FcmSend } from "./lib/fcm";
 import { ANDROID_PACKAGE, firebaseOptions } from "./lib/firebase-config";
 import { CONTINUE_AFTER_MS, CONTINUE_TEXT, limitKind, resetFromMessage, resetFromUsage, type LimitView } from "./lib/usage-limit";
@@ -215,9 +215,9 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     writePrivateFile(PUSH_FILE, JSON.stringify([...pushSubs.values()]));
   }
 
-  /** Tells every subscribed phone that a session finished a turn or waits on the user. */
+  /** Tells every subscribed browser and every phone with the tern-awui+ app that a session finished a turn or waits on the user. */
   async function pushStatus(pane: string, kind: "done" | "blocked", sessionId: string) {
-    if (!pushSubs.size) return;
+    if (!notifiable()) return;
     const item = await findItem(pane);
     if (stopped) return;
     const title = sessionTitle(item);
@@ -233,10 +233,49 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
       : approval ? approvalQuestion(approval) : said?.role === "assistant" ? plainText(said.text) : "";
     const body = `${kind === "blocked" ? "Needs you" : "Finished"}${detail ? ` · ${detail.trim().slice(0, 160)}` : ""}`;
     // `badge`: the app icon's count of unseen updates, set by the service worker while the app is closed.
-    await pushAll(JSON.stringify({ title, body, block: pane, badge: unseen.size }));
+    await notifyAll({ title, body, block: pane, badge: unseen.size });
   }
 
-  /** Delivers one notification to every subscribed phone. */
+  /**
+   * A notification about a session: `block` opens it (and is its tag, so a newer one replaces it);
+   * one without a pane to open brings its own `tag` and `url`.
+   */
+  type Note = { title: string; body: string; badge: number } & ({ block: string } | { tag: string; url: string });
+  /** FCM reaches the tern-awui+ app: a phone registered and a usable service account. */
+  const fcmReady = () => callDevices().length > 0 && serviceAccount() !== null;
+  const notifiable = () => pushSubs.size > 0 || fcmReady();
+
+  /** Delivers one notification to every subscribed browser (Web Push) and every phone with the tern-awui+ app (FCM). */
+  async function notifyAll(note: Note) {
+    await Promise.all([pushAll(JSON.stringify(note)), notifyDevices(note)]);
+  }
+
+  /**
+   * The app's WebView can't take Web Push, so it gets the same notification over FCM, as a data
+   * message it shows itself: `{ type: "notify", title, body, tag, url }`, the tag and page as sw.js
+   * derives them. The launcher's badge comes from the app's notifications.
+   */
+  async function notifyDevices(note: Note) {
+    if (!fcmReady()) return;
+    const devices = callDevices();
+    const opens = "block" in note ? { tag: `b${note.block}`, url: `/#/b/${note.block}` } : { tag: note.tag, url: note.url };
+    const { error } = await messageDevices(devices, { data: { type: "notify", title: note.title, body: note.body, ...opens }, ttlSeconds: 900 }).catch((e: unknown) => ({ error: String(e) }));
+    if (error) console.error("notify: couldn't reach a phone", error);
+  }
+
+  /**
+   * The session's update was seen (opened, worked on again, closed): its app notification goes, as the
+   * PWA's page closes the browser's (web/hooks.ts).
+   */
+  function markSeen(pane: string): boolean {
+    if (!unseen.delete(pane)) return false;
+    invalidateState();
+    if (fcmReady())
+      void messageDevices(callDevices(), { data: { type: "notify-end", tag: `b${pane}` }, ttlSeconds: 900 }).catch((e: unknown) => console.error("notify: couldn't clear a phone's notification", e));
+    return true;
+  }
+
+  /** Delivers one Web Push payload to every subscribed browser. */
   async function pushAll(payload: string) {
     await Promise.all(
       [...pushSubs.values()].map((sub) =>
@@ -267,13 +306,13 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     if (stopped) return;
     const found = fresh.map((f) => ({ ...f, block: blockOf(items, f.row)?.block ?? null }));
     for (const { block } of found) if (block) markUnseen(block, "blocked");
-    if (!pushSubs.size) return;
+    if (!notifiable()) return;
     await Promise.all(
       found
         .filter(({ asking, block }) => !(asking && block && bridges.get(block)?.state.status === "blocked"))
         .map(({ row, text, block }) => {
           const opens = block ? { block } : { tag: `w${rowId(row)}`, url: "/#/waiting" };
-          return pushAll(JSON.stringify({ title: row.title, body: `Needs you · ${text.slice(0, 160)}`, ...opens, badge: unseen.size }));
+          return notifyAll({ title: row.title, body: `Needs you · ${text.slice(0, 160)}`, ...opens, badge: unseen.size });
         }),
     );
   }
@@ -348,6 +387,8 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
   const CALL_RULES_FILE = join(CONFIG_DIR, "call.json");
   const CALL_DEVICES_FILE = join(CONFIG_DIR, "call-devices.json");
   const CALL_HISTORY_FILE = join(CONFIG_DIR, "call-history.json");
+  const CALL_LOG_FILE = join(CONFIG_DIR, "call-log.jsonl");
+  const CALL_MISSED_FILE = join(CONFIG_DIR, "call-missed.json");
   const SERVICE_ACCOUNT_FILE = join(CONFIG_DIR, "firebase-service-account.json");
   const GOOGLE_SERVICES_FILE = join(CONFIG_DIR, "google-services.json");
   /** Phones kept registered; a reinstall or token refresh adds one, FCM's verdicts prune them. */
@@ -377,8 +418,8 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
   type CallState = "ringing" | "answered" | "declined" | "desk" | "missed" | "cancelled";
   type CallOutcome = "answered" | "declined" | "at_desk" | "missed" | "refused" | "failed" | "cancelled";
   type CallSocket = ServerWebSocket<{ pane: string | null }>;
-  /** `ws`: the extension connection that placed it, which hears its outcome once (`replied`). */
-  type PhoneCall = { id: string; block: string; reason: string; state: CallState; ringUntil: number; endedAt: number; ws: CallSocket; timer?: Timer; replied: boolean };
+  /** `ws`: the extension connection that placed it, which hears its outcome once (`replied`); `at`: when the agent asked. */
+  type PhoneCall = { id: string; block: string; sessionId: string; reason: string; state: CallState; at: number; ringUntil: number; endedAt: number; ws: CallSocket; timer?: Timer; replied: boolean };
   const phoneCalls = new Map<string, PhoneCall>();
 
   /** Ended calls stay queryable this long (an app that wakes late learns the call is over). */
@@ -387,8 +428,124 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     for (const [id, c] of phoneCalls) if (c.endedAt && Date.now() - c.endedAt > CALL_KEEP_MS) phoneCalls.delete(id);
   }
 
-  function replyCall(ws: CallSocket, id: string, outcome: CallOutcome, detail: string) {
-    ws.send(JSON.stringify({ t: "call", id, outcome, detail }));
+  /**
+   * Tells the agent's omp how its call (asked for at `at`) ended, and logs it. `listed`: a call that
+   * didn't reach the user (refused by the limits, missed, declined, no phone took the ring) goes on
+   * their missed-call list first, and only then is the agent told it is there; other outcomes ignore it.
+   */
+  function replyCall(ws: CallSocket, id: string, reason: string, outcome: CallOutcome, detail: string, call: { at?: number; listed?: boolean; sessionId?: string } = {}) {
+    const { at = Date.now(), listed = false, sessionId = "" } = call;
+    const block = ws.data.pane;
+    const missedOutcome = listed && block && !stopped && isMissedOutcome(outcome) ? outcome : null;
+    void (async () => {
+      const item = block ? await findItem(block).catch(() => undefined) : undefined;
+      const missed: MissedCall | null = missedOutcome && block ? { id, block, sessionId, title: sessionTitle(item), reason, at, outcome: missedOutcome, detail } : null;
+      const kept = !!missed && !stopped && keepMissed(missed);
+      ws.send(JSON.stringify({ t: "call", id, outcome, detail: kept ? `${detail}; it is on the user's missed calls, from where they can call you back` : detail }));
+      appendLog(item, { block, reason, at }, outcome, detail);
+      if (kept) await alertMissed(missed);
+    })();
+  }
+
+  type LoggedCall = { block: string | null; reason: string; at: number };
+  type LogOutcome = CallOutcome | "called_back" | "dismissed";
+  /** logCall for a call whose session row is still to be looked up. */
+  async function logCall(call: LoggedCall, outcome: LogOutcome, detail: string) {
+    appendLog(call.block ? await findItem(call.block).catch(() => undefined) : undefined, call, outcome, detail);
+  }
+
+  /**
+   * call-log.jsonl: one line per call an agent asked for, refused ones too, and per missed call the user
+   * called back or dismissed: when, which session, why, and how it ended.
+   */
+  function appendLog(item: Item | undefined, call: LoggedCall, outcome: LogOutcome, detail: string) {
+    const { block, reason, at } = call;
+    console.log(`call: ${outcome} from block ${block ?? "?"}: ${detail}`);
+    try {
+      const entry = { at: new Date(at).toISOString(), ended: new Date().toISOString(), block, title: item ? sessionTitle(item) : null, cwd: item?.cwd ?? null, reason, outcome, detail };
+      appendFileSync(CALL_LOG_FILE, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+    } catch (error) {
+      console.error("call: couldn't write the call log", error);
+    }
+  }
+
+  // ---------- missed calls ----------
+
+  // Calls that didn't reach the user wait on a list (call-missed.json) until they call back, from
+  // the app or the phone's notification, or dismiss them. A callback opens the session's voice call
+  // with the call's reason, as an answered call does.
+  function missedCalls(): MissedCall[] {
+    return parseMissedCalls(readConfigJson(CALL_MISSED_FILE), Date.now());
+  }
+  function writeMissed(list: MissedCall[]) {
+    writePrivateFile(CALL_MISSED_FILE, JSON.stringify(list.slice(-MISSED_MAX)));
+    invalidateState();
+  }
+  /** The list as the app shows it, newest first. */
+  function missedView(): MissedCallView[] {
+    return missedCalls()
+      .reverse()
+      .map(({ sessionId, ...m }) => {
+        const bridge = bridges.get(m.block);
+        return { ...m, callable: !!bridge && (!sessionId || bridge.state.sessionId === sessionId) && bridge.state.caps?.voice === true };
+      });
+  }
+
+  /** Puts a call that didn't reach the user on the list; false when it couldn't be kept. */
+  function keepMissed(m: MissedCall): boolean {
+    try {
+      writeMissed([...missedCalls().filter((x) => x.id !== m.id), m]);
+      return true;
+    } catch (error) {
+      console.error("call: couldn't keep the missed call", error);
+      return false;
+    }
+  }
+
+  /**
+   * Tells the phones about a listed missed call; one they declined is listed only. The tern-awui+ app
+   * shows it as a notification (FCM `missed`, which carries only its id); without a phone that took it,
+   * the web app's push notification does.
+   */
+  async function alertMissed(m: MissedCall) {
+    if (m.outcome === "declined") return;
+    const { sent } = await messageDevices(callDevices(), { data: { type: "missed", id: m.id }, ttlSeconds: MISSED_KEEP_MS / 1000 }).catch((error) => {
+      console.error("call: couldn't send the missed call to the phones", error);
+      return { sent: 0 };
+    });
+    if (!sent) await pushAll(JSON.stringify({ title: `Missed call · ${m.title}`, body: m.reason.slice(0, 160), tag: `call-${m.id}`, url: "/#/" }));
+  }
+
+  /** The reason a callback's voice call gets: the call's own, and that it comes late. */
+  const callbackReason = (m: MissedCall) =>
+    `${m.reason}${/[.!?]$/.test(m.reason) ? "" : "."} (Your call at ${clockTime(m.at, Date.now())} didn't reach them; they are calling you back now, so first check that this still stands.)`;
+
+  /** Takes a missed call off the list and every phone's notification, and logs how. */
+  function settleMissed(m: MissedCall, how: "called_back" | "dismissed") {
+    writeMissed(missedCalls().filter((x) => x.id !== m.id));
+    void messageDevices(callDevices(), { data: { type: "missed-end", id: m.id } }).catch((error) => console.error("call: couldn't clear the missed call on the phones", error));
+    void logCall(m, how, how === "called_back" ? "the user called back" : "the user dismissed it");
+  }
+
+  /**
+   * POST /api/call/<id>/callback or /dismiss on a missed call. Dismiss takes it off the list at once; a
+   * callback stays listed until omp starts its voice call, so one that fails (the microphone refused,
+   * omp not answering) can be tried again with its reason.
+   */
+  function missedAction(id: string, action: "callback" | "dismiss"): Response {
+    const m = missedCalls().find((x) => x.id === id);
+    if (!m) return json({ error: "no such missed call" }, 404);
+    if (action === "dismiss") {
+      settleMissed(m, "dismissed");
+      return json({ ok: true });
+    }
+    const bridge = bridges.get(m.block);
+    if (!bridge || (m.sessionId && bridge.state.sessionId !== m.sessionId)) return json({ error: "the session that called isn't running any more" }, 409);
+    if (bridge.state.caps?.voice !== true) return json({ error: "this omp can't run voice calls (update omp)" }, 409);
+    pruneCalls();
+    // As an answered call: the page's voice start names it and gets its reason.
+    phoneCalls.set(id, { id, block: m.block, sessionId: m.sessionId, reason: callbackReason(m), state: "answered", at: m.at, ringUntil: 0, endedAt: Date.now(), ws: bridge.ws, replied: true });
+    return json({ block: m.block });
   }
 
   /** Sends `message` to every registered phone; tokens FCM reports dead are dropped. */
@@ -439,11 +596,11 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
   const callValidation = setInterval(() => void validateDevices(), CALL_VALIDATE_MS);
   void validateDevices();
 
-  /** Tells the call's omp its outcome, unless it already heard one. */
+  /** Tells the call's omp its outcome, unless it already heard one; a call that didn't reach the user is listed as missed. */
   function replyOnce(c: PhoneCall, outcome: CallOutcome, detail: string) {
     if (c.replied) return;
     c.replied = true;
-    replyCall(c.ws, c.id, outcome, detail);
+    replyCall(c.ws, c.id, c.reason, outcome, detail, { at: c.at, listed: true, sessionId: c.sessionId });
   }
 
   /**
@@ -462,26 +619,30 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
 
   /** An agent's `call_user`: checked against the user's rules, then rung on every phone. */
   async function placeCall(ws: CallSocket, id: string, reason: string) {
+    const at = Date.now();
     const pane = ws.data.pane;
-    if (!pane || bridges.get(pane)?.ws !== ws) return replyCall(ws, id, "failed", "this omp session isn't its pane's connection to tern-awui");
-    if (bridges.get(pane)!.state.caps?.voice !== true) return replyCall(ws, id, "refused", "this omp can't run voice calls, so it can't call (update omp)");
+    // The caller, read at once: the pane may switch sessions while the call is decided or rings.
+    const sessionId = (pane && bridges.get(pane)?.state.sessionId) || "";
+    const refuse = (outcome: CallOutcome, detail: string, listed = false) => replyCall(ws, id, reason, outcome, detail, { at, listed, sessionId });
+    if (!pane || bridges.get(pane)?.ws !== ws) return refuse("failed", "this omp session isn't its pane's connection to tern-awui");
+    if (bridges.get(pane)!.state.caps?.voice !== true) return refuse("refused", "this omp can't run voice calls, so it can't call (update omp)");
     refreshCalls();
-    if (!reason) return replyCall(ws, id, "refused", "the call has no reason");
-    if (!existsSync(CALL_RULES_FILE)) return replyCall(ws, id, "refused", "phone calls are not set up on the server (no call.json)");
+    if (!reason) return refuse("refused", "the call has no reason");
+    if (!existsSync(CALL_RULES_FILE)) return refuse("refused", "phone calls are not set up on the server (no call.json)");
     pruneCalls();
     const rules = parseCallRules(readConfigJson(CALL_RULES_FILE));
     const devices = callDevices();
     const refusal = callRefusal({
       rules,
       history: parseCallHistory(readConfigJson(CALL_HISTORY_FILE)),
-      now: Date.now(),
+      now: at,
       ringing: [...phoneCalls.values()].some((c) => c.state === "ringing"),
       devices: devices.length,
       serviceAccount: serviceAccount() !== null,
     });
-    if (refusal) return replyCall(ws, id, "refused", refusal);
+    if (refusal) return refuse("refused", refusal.detail, refusal.limit);
     const ringMs = rules.ringSeconds * 1000;
-    const c: PhoneCall = { id, block: pane, reason, state: "ringing", ringUntil: Date.now() + ringMs, endedAt: 0, ws, replied: false };
+    const c: PhoneCall = { id, block: pane, sessionId, reason, state: "ringing", at, ringUntil: Date.now() + ringMs, endedAt: 0, ws, replied: false };
     c.timer = setTimeout(() => endCall(c, "missed", "missed", `nobody answered within ${rules.ringSeconds} seconds`), ringMs);
     phoneCalls.set(id, c);
     // Counted before the send, so a call placed meanwhile sees it; uncounted again if nothing rang.
@@ -507,12 +668,13 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     }
   }
 
-  /** The extension's connection closed: its ringing calls stop (it can't hear the outcome any more). */
+  /** The extension's connection closed: its ringing calls stop (it can't hear the outcome any more, so only the log does). */
   function dropCalls(ws: CallSocket) {
     for (const c of phoneCalls.values()) {
       if (c.ws !== ws || c.state !== "ringing") continue;
       c.replied = true;
-      endCall(c, "cancelled", "failed", "lost the tern-awui server");
+      endCall(c, "cancelled", null, "");
+      void logCall(c, "failed", "lost the tern-awui server");
     }
   }
 
@@ -829,6 +991,8 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
       /** The fix is a PowerShell command. */
       windows: boolean;
     };
+    /** Calls that didn't reach the user, newest first, until they call back or dismiss them. */
+    missedCalls: MissedCallView[];
     /** A newer tern-awui release than this server's: the dock's About shows a dot, About says how to update. */
     update: Update | null;
   };
@@ -1083,7 +1247,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     // A successful empty list means the last pane closed; a failed or malformed list proves nothing.
     const open = new Set([...groups.values()].flatMap((items) => items.map((i) => i.block)));
     if (!ls.error && Array.isArray(tree.sessions)) {
-      for (const pane of unseen.keys()) if (!open.has(pane)) unseen.delete(pane);
+      for (const pane of unseen.keys()) if (!open.has(pane)) markSeen(pane);
       forgetRepos(new Set(cwds));
     }
     // Newest activity first, within projects and between them.
@@ -1097,6 +1261,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
       roles: settings.roles,
       ternSessions: ternSessionsOf(tree),
       badge: unseen.size,
+      missedCalls: missedView(),
       at: Date.now(),
       app,
       extension: { ...extension.install(), path: INSTALLED_EXTENSION, repo: REPO, windows: process.platform === "win32" },
@@ -1136,6 +1301,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
       const rows = rowKeys(s);
       const order: [string, string[]][] = s.projects.map((p) => [p.name, p.items.map((i) => i.block)]);
       view = { rows, order, key: `${JSON.stringify([order, s.counts, s.roles, s.ternSessions, s.extension, s.badge, s.app, s.update])}\0${[...rows.values()].join("\0")}` };
+      view = { rows, order, key: `${JSON.stringify([order, s.counts, s.roles, s.ternSessions, s.extension, s.badge, s.app, s.missedCalls, s.update])}\0${[...rows.values()].join("\0")}` };
       stateViews.set(s, view);
     }
     return view;
@@ -1862,7 +2028,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
             // Always, null included: a call that ended while the phone was away must not linger.
             onPane("voice", b?.voice ?? null);
             // Opening a session on the phone is seeing its update.
-            if (unseen.delete(block)) invalidateState();
+            markSeen(block);
           }
 
           let lastState = "";
@@ -2200,14 +2366,17 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
       const error = existsSync(GOOGLE_SERVICES_FILE) ? `${GOOGLE_SERVICES_FILE} has no Android app ${ANDROID_PACKAGE}` : `no ${GOOGLE_SERVICES_FILE}`;
       return json({ error }, 404);
     }
-    const phoneCall = /^\/api\/call\/([A-Za-z0-9-]{1,64})(?:\/(answer|decline|desk))?$/.exec(path);
+    const phoneCall = /^\/api\/call\/([A-Za-z0-9-]{1,64})(?:\/(answer|decline|desk|callback|dismiss))?$/.exec(path);
     if (req.method === "GET" && phoneCall && !phoneCall[2]) {
       pruneCalls();
       const c = phoneCalls.get(phoneCall[1]);
-      if (!c) return json({ error: "no such call" }, 404);
+      const m = missedCalls().find((x) => x.id === phoneCall[1]);
+      // `missed` while the call is on the missed-call list: the app's notification of it shows that.
+      const missed = m ? { at: m.at, outcome: m.outcome, detail: m.detail } : null;
+      if (!c) return m ? json({ id: m.id, block: m.block, title: m.title, reason: m.reason, state: m.outcome, ringUntil: 0, missed }) : json({ error: "no such call" }, 404);
       const item = await findItem(c.block);
-      // As push notifications name the session.
-      return json({ id: c.id, block: c.block, title: sessionTitle(item), reason: c.reason, state: c.state, ringUntil: c.ringUntil });
+      // As push notifications name the session; a listed call keeps its own reason, not a callback's.
+      return json({ id: c.id, block: c.block, title: sessionTitle(item), reason: m?.reason ?? c.reason, state: c.state, ringUntil: c.ringUntil, missed });
     }
     if (req.method !== "POST") return json({ error: "not found" }, 404);
 
@@ -2234,6 +2403,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
       return json({ ok: true });
     }
     if (path === "/api/call/devices") return registerDevice(body);
+    if (phoneCall?.[2] === "callback" || phoneCall?.[2] === "dismiss") return missedAction(phoneCall[1], phoneCall[2]);
     if (phoneCall?.[2]) {
       const c = phoneCalls.get(phoneCall[1]);
       if (!c) return json({ error: "no such call" }, 404);
@@ -2299,12 +2469,24 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
           }
           if (bridges.get(block) !== bridge || (bridge.voice as Voice | null)?.attempt !== attempt) return done("omp disconnected");
           const answered = phoneCalls.get(str(body.call));
-          const call = answered?.block === block && answered.state === "answered" ? { reason: answered.reason } : undefined;
+          // Only the session that called hears why: another one in the pane since then starts a plain voice call.
+          const call = answered?.block === block && answered.state === "answered" && (!answered.sessionId || answered.sessionId === bridge.state.sessionId) ? { reason: answered.reason } : undefined;
           console.log(`voice: ${block} start, context ${context.length} chars, call ${call ? "yes" : "no"}`);
           const r = await bridgeRequest(bridge, { t: "voice", sdp, attempt, ...(context && { context }), ...(call && { call }) }, VOICE_START_MS);
           const error = bridgeError(r, "omp did not start the call") ?? (typeof r?.sdp === "string" ? null : "omp sent no answer");
           // The page appends the same context, and the call's reason, over its own data channel to the voice model.
-          if (!error) return json({ sdp: r!.sdp, context, ...(call && { reason: call.reason }) });
+          if (!error) {
+            // A missed call's callback is done once its voice call is up.
+            const missed = call && missedCalls().find((x) => x.id === str(body.call));
+            // The call is up either way: a list that can't be written keeps the entry to dismiss later.
+            if (missed)
+              try {
+                settleMissed(missed, "called_back");
+              } catch (e) {
+                console.error("call: couldn't take a called-back call off the list", e);
+              }
+            return json({ sdp: r!.sdp, context, ...(call && { reason: call.reason }) });
+          }
           // No answer in time: omp may still bring the call up, so end that start (and only that one).
           if (!r) void bridgeRequest(bridge, { t: "hangup", attempt });
           // Read again: the call may have changed while omp answered (TS keeps the pre-await narrowing).
@@ -2742,16 +2924,17 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
           }
           if (msg.t === "call") {
             const id = msg.id;
+            const reason = str(msg.reason).trim().slice(0, CALL_REASON_MAX);
             if (typeof id !== "string" || !SEND_ID.test(id)) {
               // Only an id the extension can match is worth an answer.
-              if (typeof id === "string" && id.length <= 64) return replyCall(ws, id, "failed", "the call's id is malformed");
+              if (typeof id === "string" && id.length <= 64) return replyCall(ws, id, reason, "failed", "the call's id is malformed");
               return console.error("call: dropped a call frame with an unusable id");
             }
             if (phoneCalls.has(id)) return console.error(`call: ignored a second call frame for ${id}`);
-            void placeCall(ws, id, str(msg.reason).trim().slice(0, CALL_REASON_MAX)).catch((error) => {
+            void placeCall(ws, id, reason).catch((error) => {
               console.error("call failed", error);
               // A call that already rings ends (and replies) on its own.
-              if (!phoneCalls.has(id)) replyCall(ws, id, "failed", "the tern-awui server failed to place the call");
+              if (!phoneCalls.has(id)) replyCall(ws, id, reason, "failed", "the tern-awui server failed to place the call");
             });
             return;
           }
@@ -2807,7 +2990,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
             endVoice(pane, b, "omp switched sessions");
             resetPane(pane);
           }
-          if ((changedSession || status === "working") && unseen.delete(pane)) invalidateState();
+          if (changedSession || status === "working") markSeen(pane);
           // A rewind moves the leaf without writing to the file: the open chat must re-read. A new
           // entry moves it too, and the row's last prompt and time come from the transcript.
           if (before.leaf !== b.state.leaf) {

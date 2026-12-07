@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { ApprovalView, ChatEntry, Closed, Item, LimitView, Run, State, StretchState, Voice, Waiting } from "./api";
 import { DemoServer, demoEventSource, type Clock, type Sink } from "./demo-backend";
 import { isOld } from "./lib";
-import { ASK_FORM, demoLive, FIREBASE, PHONE_CALL, VOICE } from "./demo-fixtures";
+import { ASK_FORM, demoLive, FIREBASE, MISSED_CALL, PHONE_CALL, VOICE } from "./demo-fixtures";
 import { parseAskForm } from "../lib/ask-form";
 import { WAITING_ACTIONS } from "../lib/waiting-view";
 
@@ -400,6 +400,22 @@ describe("demo backend", () => {
     expect(await (await post(server, `/api/call/${PHONE_CALL.id}/desk`, {})).json()).toEqual({ ok: true });
     expect((await get<{ state: string }>(server, `/api/call/${PHONE_CALL.id}`)).state).toBe("desk");
     expect((await post(server, `/api/call/${PHONE_CALL.id}/answer`, {})).status).toBe(409);
+  });
+
+  test("a missed call waits on the list: calling back opens its voice call with the reason, and either action takes it away", async () => {
+    const { clock, server } = setup();
+    const { last } = open(server, clock, MISSED_CALL.block);
+    expect(last("state").missedCalls).toMatchObject([{ id: MISSED_CALL.id, block: "16", reason: MISSED_CALL.reason, outcome: "refused", callable: true }]);
+    expect(await get<{ missed: { outcome: string } }>(server, `/api/call/${MISSED_CALL.id}`)).toMatchObject({ reason: MISSED_CALL.reason, missed: { outcome: "refused" } });
+    expect(await (await post(server, `/api/call/${MISSED_CALL.id}/callback`, {})).json()).toEqual({ block: "16" });
+    // Listed until its voice call starts: a failed start can call back again.
+    expect(last("state").missedCalls).toHaveLength(1);
+    const voice = await (await post(server, "/api/blocks/16/voice", { sdp: "v=0", attempt: "m", call: MISSED_CALL.id })).json();
+    expect(last("state").missedCalls).toEqual([]);
+    expect((await post(server, `/api/call/${MISSED_CALL.id}/dismiss`, {})).status).toBe(404);
+    expect(voice).toMatchObject({ reason: MISSED_CALL.reason });
+    clock.advance(3000);
+    expect(last("voice")).toMatchObject({ assistant: MISSED_CALL.spoken });
   });
 });
 

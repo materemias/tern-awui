@@ -558,3 +558,14 @@ export function fitEdge(width: number, height: number): { width: number; height:
   const scale = Math.min(1, MAX_EDGE / Math.max(width, height));
   return { width: Math.round(width * scale), height: Math.round(height * scale) };
 }
+
+/** Removes `name` from the query before the hash, with no history entry. */
+export function dropParam(name: string) {
+  const params = new URLSearchParams(location.search);
+  params.delete(name);
+  const search = params.toString();
+  history.replaceState(history.state, "", `${location.pathname}${search ? `?${search}` : ""}${location.hash}`);
+}
+
+/** Sent on `window` when `?call=<id>` was set on the session already open (see useAnsweredCall). */
+export const ANSWERED_CALL_EVENT = "tern-answered-call";

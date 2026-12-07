@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { postJson, type Voice } from "./api";
 import { holdStream, useWakeLock } from "./hooks";
-import { parseRoute } from "./lib";
+import { ANSWERED_CALL_EVENT, dropParam, parseRoute } from "./lib";
 import { buzz } from "./parts";
 
 /** How long the offer waits for the phone's network candidates before it goes with what it has. */
@@ -47,7 +47,7 @@ export type SessionCall = VoiceCall & { voiceable: boolean; error: string | null
  * behind the lock screen) and `beep()` (a short tone on the call's audio path) came later: an older
  * Call app lacks them.
  */
-type AndroidBridge = { callState(state: CallState): void; setSpeaker(on: boolean): void; isSpeaker(): boolean; unlock?(): void; close?(): void; beep?(): void };
+type AndroidBridge = { callState(state: CallState): void; setSpeaker(on: boolean): void; isSpeaker(): boolean; unlock?(): void; close?(): void; beep?(): void; takeShare?(): string | null };
 declare global {
   interface Window {
     TernAwuiAndroid?: AndroidBridge;
@@ -55,6 +55,8 @@ declare global {
     ternAwuiHangup?: () => void;
     /** Defined in call-only mode: the Call app calls it once the phone is unlocked (`unlock()`), or when it leaves the mode after a call ended. */
     ternAwuiUnlocked?: () => void;
+    /** The tern-awui+ app calls it when another app shared something to it while this page is open (see share.ts). */
+    ternAwuiShare?: () => void;
   }
 }
 
@@ -391,26 +393,25 @@ export function useVoiceCall(block: string, voice: Voice | null, setError: (erro
 }
 
 /**
- * `?call=<id>` before the hash: the Call app opened this session to answer an agent's call. Once the
- * session can take a voice call, it starts on its own (once: the parameter leaves the URL). The
- * returned cancel drops the parameter, so a session that becomes ready later starts nothing.
+ * `?call=<id>` before the hash: the Call app opened this session to answer an agent's call, or the
+ * missed-call list called back. Once the session can take a voice call, it starts on its own (once: the
+ * parameter leaves the URL). A call back on the session already open has no hash change to rerender it,
+ * so it sends `ANSWERED_CALL_EVENT`. The returned cancel drops the parameter, so a session that becomes
+ * ready later starts nothing.
  */
 export function useAnsweredCall(block: string, ready: boolean, start: (phoneCall: string) => void): () => void {
   useEffect(() => {
-    const id = new URLSearchParams(location.search).get("call");
-    if (!id || !ready || location.hash !== `#/b/${block}`) return;
-    dropParam("call");
-    start(id);
+    const take = () => {
+      const id = new URLSearchParams(location.search).get("call");
+      if (!id || !ready || location.hash !== `#/b/${block}`) return;
+      dropParam("call");
+      start(id);
+    };
+    take();
+    addEventListener(ANSWERED_CALL_EVENT, take);
+    return () => removeEventListener(ANSWERED_CALL_EVENT, take);
   }, [block, ready]);
   return () => dropParam("call");
-}
-
-/** Removes `name` from the query before the hash, with no history entry. */
-function dropParam(name: string) {
-  const params = new URLSearchParams(location.search);
-  params.delete(name);
-  const search = params.toString();
-  history.replaceState(history.state, "", `${location.pathname}${search ? `?${search}` : ""}${location.hash}`);
 }
 
 /**

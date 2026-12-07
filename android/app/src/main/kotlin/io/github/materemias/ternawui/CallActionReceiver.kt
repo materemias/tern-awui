@@ -4,11 +4,15 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 
-/** The Decline and At my desk buttons of the ringing notification: they end the ring here, then tell the server. */
+/**
+ * The Decline and At my desk buttons of the ringing notification, and Dismiss on a missed call's: they end
+ * the ring or take the notification away here, then tell the server.
+ */
 class CallActionReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_DECLINE = "io.github.materemias.ternawui.DECLINE"
         const val ACTION_DESK = "io.github.materemias.ternawui.DESK"
+        const val ACTION_DISMISS = "io.github.materemias.ternawui.DISMISS"
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -16,9 +20,10 @@ class CallActionReceiver : BroadcastReceiver() {
         val report: (Context, String) -> Unit = when (intent.action) {
             ACTION_DECLINE -> Calls::decline
             ACTION_DESK -> Calls::desk
+            ACTION_DISMISS -> Calls::dismiss
             else -> return
         }
-        CallNotifier.end(context, id)
+        if (intent.action == ACTION_DISMISS) CallNotifier.dropMissed(context, id) else CallNotifier.end(context, id)
         val app = context.applicationContext
         val pending = goAsync()
         Http.background {

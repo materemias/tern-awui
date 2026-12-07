@@ -3,6 +3,8 @@ export type { ApprovalView, ContextUse, Run, StretchState, Voice } from "../lib/
 export type { Closed } from "../lib/closed";
 export type { Waiting, WaitingRow } from "../lib/waiting-view";
 export type { LimitView } from "../lib/usage-limit";
+export type { MissedCallView as MissedCall } from "../lib/call-rules";
+import type { MissedCallView as MissedCall } from "../lib/call-rules";
 import type { ChangedFile } from "../lib/transcript";
 import type { Update } from "../lib/update-check";
 export type { ChangedFile };
@@ -102,6 +104,8 @@ export type State = {
   app: string;
   /** The extension file omp loads (`<omp dir>/extensions/tern-mobile.ts`) against this checkout. */
   extension: Install;
+  /** Calls that didn't reach the user, newest first, until they call back or dismiss them. */
+  missedCalls: MissedCall[];
   /** A newer tern-awui release than the server's (`version`), with its page; null while none is known. */
   update: Update | null;
 };

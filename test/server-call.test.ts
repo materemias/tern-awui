@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, jest, test } from "bun:test";
 import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { Extension, Sandbox, item, until } from "./server-harness";
-import { obj } from "../lib/json";
+import { arr, obj } from "../lib/json";
 import type { FcmMessage, FcmResult } from "../lib/fcm";
 
 const s = new Sandbox();
@@ -55,18 +55,22 @@ test("calls are refused until set up, and by the user's limits; a refused call n
   // The Call app registers: its token is kept, and the first phone writes the default rules.
   expect((await s.post("/api/call/devices", { token: "" })).status).toBe(400);
   expect(await (await s.post("/api/call/devices", { token: "tok-1", name: "Pixel" })).json()).toEqual({ ok: true });
-  expect(JSON.parse(readFileSync(`${config}/call.json`, "utf8"))).toMatchObject({ ringSeconds: 45, minMinutesBetween: 30, maxPerDay: 4 });
+  expect(JSON.parse(readFileSync(`${config}/call.json`, "utf8"))).toMatchObject({ ringSeconds: 45, minMinutesBetween: 10, maxPerDay: 8 });
   expect(statSync(`${config}/call-devices.json`).mode & 0o777).toBe(0o600);
   expect(await outcome(place())).toMatchObject({ outcome: "refused", detail: "the server has no Firebase service account (firebase-service-account.json)" });
   writeFileSync(`${config}/firebase-service-account.json`, JSON.stringify({ type: "service_account", project_id: "p", client_email: "e@p", private_key: "key" }));
-  writeFileSync(`${config}/call-history.json`, JSON.stringify([Date.now() - 12 * 60_000 - 5000]));
+  writeFileSync(`${config}/call-history.json`, JSON.stringify([Date.now() - 5 * 60_000 - 5000]));
   const refused = place();
-  expect(await outcome(refused)).toMatchObject({ outcome: "refused", detail: "the last call was 12 minutes ago; calls need 30 minutes between them" });
+  const listedNote = "; it is on the user's missed calls, from where they can call you back";
+  expect(await outcome(refused)).toMatchObject({ outcome: "refused", detail: expect.stringMatching(/^the last call was 5 minutes ago; calls need 10 minutes between them, so the next can ring from (tomorrow )?\d\d:\d\d; it is on the user's missed calls/) });
   rules({ maxPerDay: 1 });
-  expect(await outcome(place())).toMatchObject({ outcome: "refused", detail: "1 call in the last 24 hours already; the limit is 1 a day" });
-  expect(sent).toEqual([]);
+  expect(await outcome(place())).toMatchObject({ outcome: "refused", detail: expect.stringMatching(/^1 call in the last 24 hours already; the limit is 1 a day, so the next can ring from tomorrow \d\d:\d\d/) });
+  expect(String((await outcome(place())).detail)).toEndWith(listedNote);
+  expect(sent.filter((m) => m.data.type === "call")).toEqual([]);
   expect(history()).toHaveLength(1);
-  expect((await s.get(`/api/call/${refused}`)).status).toBe(404);
+  // Refused by the limits, it waits on the missed-call list: it never rang, so there is no call to answer.
+  expect(obj(await (await s.get(`/api/call/${refused}`)).json())).toMatchObject({ id: refused, block: "1", reason, state: "refused", missed: { outcome: "refused" } });
+  expect((await s.post(`/api/call/${refused}/answer`)).status).toBe(404);
   writeFileSync(`${config}/call-history.json`, "[]");
   // The service account set up beside a registered phone turned `call_user` on in every connected omp,
   // with the ring time its own deadline waits on; editing call.json by hand reaches omp at once too.
@@ -94,8 +98,8 @@ test("a call rings every phone; answering opens its session, the agent hears onc
   expect(ringing.title).toContain("Build phone UI");
   expect(Number(ringing.ringUntil)).toBeGreaterThan(Date.now() + 40_000);
   expect(obj(ring.data).ringUntil).toBe(String(ringing.ringUntil));
-  // Another call can't ring meanwhile.
-  expect(await outcome(place())).toMatchObject({ outcome: "refused", detail: "another call is ringing; only one call rings at a time" });
+  // Another call can't ring meanwhile; it waits on the missed-call list.
+  expect(await outcome(place())).toMatchObject({ outcome: "refused", detail: "another call is ringing; only one call rings at a time; it is on the user's missed calls, from where they can call you back" });
   // A second frame with its id is ignored: an answer under that id would settle the ringing call in omp.
   extension.send({ t: "call", id, reason });
 
@@ -138,7 +142,7 @@ test("declining, the agent cancelling, and nobody answering each end the ringing
     const missed = place();
     await soon(() => sent.find((m) => m.data.type === "call" && m.data.id === missed), "the ring");
     jest.advanceTimersByTime(45_000);
-    expect(await soon(() => extension.inbox.find((m) => m.t === "call" && m.id === missed), "the outcome")).toMatchObject({ outcome: "missed", detail: "nobody answered within 45 seconds" });
+    expect(await soon(() => extension.inbox.find((m) => m.t === "call" && m.id === missed), "the outcome")).toMatchObject({ outcome: "missed", detail: "nobody answered within 45 seconds; it is on the user's missed calls, from where they can call you back" });
     expect((await soon(() => sent.find((m) => m.data.type === "call-end" && m.data.id === missed), "the stop")).data.state).toBe("missed");
   } finally {
     jest.useRealTimers();
@@ -192,7 +196,7 @@ test("a token FCM reports gone is dropped; a call no phone takes fails without c
   const failed = place();
   await until(() => history().length === before + 1, "counted before the send");
   sending.resolve();
-  expect(await outcome(failed)).toMatchObject({ outcome: "failed", detail: "no phone could be reached (UNAVAILABLE: try later)" });
+  expect(await outcome(failed)).toMatchObject({ outcome: "failed", detail: "no phone could be reached (UNAVAILABLE: try later); it is on the user's missed calls, from where they can call you back" });
   expect(history()).toHaveLength(before);
   expect(sent.filter((m) => m.data.type === "call-end" && m.data.id === failed)).toEqual([]);
 
@@ -201,7 +205,7 @@ test("a token FCM reports gone is dropped; a call no phone takes fails without c
     throw new Error("socket hang up");
   };
   const thrown = place();
-  expect(await outcome(thrown)).toMatchObject({ outcome: "failed", detail: "no phone could be reached (the tern-awui server failed to send the ring)" });
+  expect(await outcome(thrown)).toMatchObject({ outcome: "failed", detail: "no phone could be reached (the tern-awui server failed to send the ring); it is on the user's missed calls, from where they can call you back" });
   expect(history()).toHaveLength(before);
   expect(obj(await (await s.get(`/api/call/${thrown}`)).json()).state).toBe("cancelled");
   fcm = () => ({ ok: true });
@@ -229,6 +233,82 @@ test("an omp that can't run voice calls is refused before anything rings", async
   expect(await outcome(id, old)).toMatchObject({ outcome: "refused", detail: "this omp can't run voice calls, so it can't call (update omp)" });
   expect(sent.filter((m) => m.data.id === id)).toEqual([]);
   old.ws.close();
+});
+
+test("every call the agents asked for is logged with its session, reason and outcome, refused ones too", async () => {
+  const log = () => readFileSync(`${config}/call-log.jsonl`, "utf8").trim().split("\n").map((l) => obj(JSON.parse(l)));
+  const entries = await until(() => {
+    const all = log();
+    return all.some((e) => e.detail === "lost the tern-awui server") && all.some((e) => e.outcome === "refused" && e.block === "3") ? all : null;
+  }, "logged calls");
+  expect(new Set(entries.map((e) => e.outcome))).toEqual(new Set(["refused", "failed", "answered", "declined", "cancelled", "missed", "at_desk"]));
+  expect(entries.find((e) => e.outcome === "refused" && String(e.detail).startsWith("the last call was 5 minutes ago"))).toMatchObject({ block: "1", reason });
+  const answered = entries.find((e) => e.outcome === "answered")!;
+  expect(answered).toMatchObject({ block: "1", reason, detail: "the user picked up" });
+  expect(answered.title).toContain("Build phone UI");
+  expect(Date.parse(String(answered.ended))).toBeGreaterThanOrEqual(Date.parse(String(answered.at)));
+  expect(statSync(`${config}/call-log.jsonl`).mode & 0o777).toBe(0o600);
+});
+
+test("a call that didn't reach the user waits on the list; calling back opens its voice call with the reason, dismissing takes it away", async () => {
+  const listed = async (id: string) => arr((await s.state()).missedCalls).map(obj).find((m) => m.id === id);
+  writeFileSync(`${config}/call-missed.json`, "[]");
+  rules({ minMinutesBetween: 30 });
+  writeFileSync(`${config}/call-history.json`, JSON.stringify([Date.now() - 60_000]));
+  const id = place();
+  expect((await outcome(id)).outcome).toBe("refused");
+  // The phone hears only its id; the app fetches the rest over Tailscale.
+  expect(await fcmFor("missed", id)).toMatchObject({ token: "tok-1", data: { type: "missed", id } });
+  const missed = await until(() => listed(id), "listed");
+  expect(missed).toMatchObject({ block: "1", reason, outcome: "refused", callable: true });
+  expect(missed.title).toContain("Build phone UI");
+  expect(statSync(`${config}/call-missed.json`).mode & 0o777).toBe(0o600);
+  rules();
+  writeFileSync(`${config}/call-history.json`, "[]");
+
+  // Calling back keeps it listed until the voice call is up: a start that failed (no microphone) can try again.
+  expect(await (await s.post(`/api/call/${id}/callback`)).json()).toEqual({ block: "1" });
+  expect(await listed(id)).toBeTruthy();
+  // A late missed-call notification still shows the agent's own reason, not the callback's note to the voice.
+  expect(obj(await (await s.get(`/api/call/${id}`)).json()).reason).toBe(reason);
+  expect(await (await s.post(`/api/call/${id}/callback`)).json()).toEqual({ block: "1" });
+  // The voice call knows why the agent called, and that the call comes late.
+  const voice = obj(await (await s.action(1, "voice", { sdp: "v=0 offer", attempt: "cb", call: id })).json());
+  expect(String(voice.reason)).toStartWith(reason);
+  expect(String(voice.reason)).toContain("they are calling you back now");
+  expect((await extension.take("voice")).call).toMatchObject({ reason: voice.reason });
+  await s.action(1, "hangup", { attempt: "cb" });
+  // Once it is up, the call leaves the list and every phone.
+  expect(await fcmFor("missed-end", id)).toMatchObject({ data: { type: "missed-end", id } });
+  expect(await listed(id)).toBeUndefined();
+  expect((await s.post(`/api/call/${id}/callback`)).status).toBe(404);
+  // Calling back didn't count against the limits.
+  expect(history()).toEqual([]);
+
+  // Declined: listed, but the phone that declined it isn't told again. Dismiss takes it off every phone.
+  const declined = place();
+  await fcmFor("call", declined);
+  await s.post(`/api/call/${declined}/decline`);
+  expect(String((await outcome(declined)).detail)).toContain("on the user's missed calls");
+  await until(() => listed(declined), "declined listed");
+  expect(sent.filter((m) => m.data.type === "missed" && m.data.id === declined)).toEqual([]);
+  expect(await (await s.post(`/api/call/${declined}/dismiss`)).json()).toEqual({ ok: true });
+  expect(await fcmFor("missed-end", declined)).toBeTruthy();
+  expect(await listed(declined)).toBeUndefined();
+
+  // The session that called has gone: it can't be called back, only dismissed.
+  const other = new Extension(s, "3");
+  other.snapshot.caps = caps;
+  await other.connect();
+  await until(async () => item(await s.state(), 3).agent, "second bridged session");
+  const gone = place(other);
+  await fcmFor("call", gone);
+  await s.post(`/api/call/${gone}/decline`);
+  await until(() => listed(gone), "gone listed");
+  other.ws.close();
+  await until(async () => (await listed(gone))?.callable === false, "not callable");
+  expect(await (await s.post(`/api/call/${gone}/callback`)).json()).toEqual({ error: "the session that called isn't running any more" });
+  expect((await s.post(`/api/call/${gone}/dismiss`)).status).toBe(200);
 });
 
 test("the Call app reads its Firebase options from google-services.json", async () => {
@@ -266,3 +346,34 @@ test("every phone's token is checked at start; one FCM reports gone is dropped a
     await v.close();
   }
 }, 10000);
+
+test("a session waiting on the user notifies the tern-awui+ app over FCM, as Web Push notifies the PWA", async () => {
+  await s.post("/api/call/devices", { token: "tok-1", name: "Pixel" });
+  extension.report({ status: "blocked" });
+  const note = await until(() => sent.find((m) => m.data.type === "notify"), "FCM notify");
+  expect(note).toMatchObject({ token: "tok-1", ttlSeconds: 900, data: { type: "notify", tag: "b1", url: "/#/b/1", title: expect.stringContaining("Build phone UI"), body: expect.stringMatching(/^Needs you/) } });
+  // Working again is seeing the update: the app's notification goes, as the PWA's does.
+  extension.report({ status: "working" });
+  expect(await until(() => sent.find((m) => m.data.type === "notify-end"), "FCM notify-end")).toMatchObject({ token: "tok-1", data: { type: "notify-end", tag: "b1" } });
+});
+
+test("a call stays the calling session's: after the pane switches sessions, the new one neither gets its reason nor can call it back", async () => {
+  rules();
+  writeFileSync(`${config}/call-history.json`, "[]");
+  const answered = place();
+  await fcmFor("call", answered);
+  // Refused while the first rings: it goes on the list for the session that placed it.
+  const declined = place();
+  await outcome(declined);
+  extension.report({ sessionId: "switched-session" });
+  // That session no longer runs in the pane: its call can't be called back.
+  await until(async () => arr((await s.state()).missedCalls).map(obj).find((m) => m.id === declined && m.callable === false), "not callable");
+  expect(await (await s.post(`/api/call/${answered}/answer`)).json()).toEqual({ block: "1" });
+  const voice = obj(await (await s.action(1, "voice", { sdp: "v=0 offer", attempt: "sw", call: answered })).json());
+  expect(voice.reason).toBeUndefined();
+  expect((await extension.take("voice")).call).toBeUndefined();
+  await s.action(1, "hangup", { attempt: "sw" });
+  expect((await s.post(`/api/call/${declined}/callback`)).status).toBe(409);
+  await s.post(`/api/call/${declined}/dismiss`);
+  extension.report({ sessionId: s.session });
+});
