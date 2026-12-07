@@ -1300,7 +1300,6 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     if (!view) {
       const rows = rowKeys(s);
       const order: [string, string[]][] = s.projects.map((p) => [p.name, p.items.map((i) => i.block)]);
-      view = { rows, order, key: `${JSON.stringify([order, s.counts, s.roles, s.ternSessions, s.extension, s.badge, s.app, s.update])}\0${[...rows.values()].join("\0")}` };
       view = { rows, order, key: `${JSON.stringify([order, s.counts, s.roles, s.ternSessions, s.extension, s.badge, s.app, s.missedCalls, s.update])}\0${[...rows.values()].join("\0")}` };
       stateViews.set(s, view);
     }
