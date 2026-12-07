@@ -493,7 +493,7 @@ describe("the demo covers the server", () => {
       // The demo's answer to what it doesn't know, or a refusal that names the demo, is a gap.
       if ((r.status === 404 && error === "not found") || error.includes("isn't in the demo")) missing.push(route);
     }
-    expect(missing).toEqual([]);
+    expect(missing, "give each route a believable answer in web/demo-backend.ts (sample data in web/demo-fixtures.ts)").toEqual([]);
   });
 
   test("every event the server sends, the demo sends in a tour of the app", async () => {
@@ -507,7 +507,7 @@ describe("the demo covers the server", () => {
     await post(server, "/api/blocks/16/voice", { sdp: "v=0", attempt: "t" });
     clock.advance(60_000);
     const missing = serverEvents().filter((e) => !EVENTS_OUT[e] && !seen.has(e));
-    expect(missing).toEqual([]);
+    expect(missing, "make the demo send each event during this tour, from web/demo-backend.ts").toEqual([]);
   });
 
   test("every omp capability is on in the demo", () => {

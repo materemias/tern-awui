@@ -699,18 +699,16 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
   async function tern(args: string[], timeoutMs = 10_000): Promise<{ out: string; error: string | null }> {
     let proc: Subprocess<"ignore", "pipe", "pipe">;
     try {
-      proc = Bun.spawn(["tern", ...args], { env, stdout: "pipe", stderr: "pipe", stdin: "ignore" });
+      proc = Bun.spawn(["tern", ...args], { env, stdout: "pipe", stderr: "pipe", stdin: "ignore", timeout: timeoutMs });
     } catch (err) {
       // tern missing from PATH, or no processes left: a failed call, not a rejected promise callers would cache.
       return { out: "", error: `tern ${args[0]}: ${err instanceof Error ? err.message : String(err)}` };
     }
-    const timer = setTimeout(() => proc.kill(), timeoutMs);
     const [out, err, code] = await Promise.all([
       new Response(proc.stdout).text(),
       new Response(proc.stderr).text(),
       proc.exited,
     ]);
-    clearTimeout(timer);
     const complaint = err
       .split("\n")
       .filter((l) => l.trim() && !/\bWARN\b/.test(l))
