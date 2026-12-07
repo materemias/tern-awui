@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- `docs/architecture.md` keeps its install, build, film and test sections to what you need to run them.
+- `docs/architecture.md` keeps install, build, film and test notes to what you run.
 
 ## 0.16.0 (2026-12-07)
 
