@@ -10,7 +10,8 @@
 #         (stderr goes to the user). This caps the loop at one forced attempt per code state.
 set -uo pipefail
 
-TEST_CMD=(sh -c 'bun run typecheck && bun test && bun run build')
+# Parallel test workers and a concurrent typecheck keep this inside omp's ~25 s stop-handler budget.
+TEST_CMD=(sh -c 'bun run typecheck & tc=$!; bun test --parallel; t=$?; wait $tc && [ $t -eq 0 ] && bun run build')
 PATHS=(':(glob)**/*.ts' ':(glob)**/*.tsx' ':(glob)**/*.js' ':(glob)web/**' 'package.json' 'bun.lock' 'tsconfig.json' 'CHANGELOG.md')
 # Shipped code: a change here needs a CHANGELOG.md entry. Tests, docs and tooling don't.
 SHIPPED=('server.ts' 'install.ts' 'build.ts' ':(glob)lib/**' ':(glob)web/**' ':(glob)omp-extension/**' ':(glob)tern-plugin/**'
@@ -37,6 +38,12 @@ restart_service() {
 	[ "$(cat "$state.restart" 2>/dev/null)" = "$sfp" ] && return 0
 	timeout 30 systemctl --user restart "$SERVICE" && echo "$sfp" >"$state.restart"
 }
+
+# Nothing to check: no local edits, and HEAD is already on a remote branch (CI ran there).
+if git diff --quiet HEAD -- "${PATHS[@]}" && [ -z "$(git ls-files --others --exclude-standard -- "${PATHS[@]}")" ] &&
+	[ -n "$(git branch -r --contains HEAD 2>/dev/null)" ]; then
+	exit 0
+fi
 
 [ "$(cat "$state.pass" 2>/dev/null)" = "$fp" ] && exit 0
 if [ "$(cat "$state.fail" 2>/dev/null)" = "$fp" ]; then
@@ -65,5 +72,5 @@ if "${TEST_CMD[@]}" >"$log" 2>&1; then
 fi
 out=$(grep -E "$FAIL_LINES" "$log" | sort -u | head -40)
 [ -n "$out" ] || out=$(tail -40 "$log")
-fail "stop-verify: '${TEST_CMD[*]:2}' fails. Fix it before finishing, or tell the user why it cannot pass.
+fail "stop-verify: the typecheck, tests (bun test --parallel) or build fail. Fix it before finishing, or tell the user why it cannot pass.
 $out"

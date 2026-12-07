@@ -35,10 +35,12 @@ test("a renamed session reaches an open stream", async () => {
   s.signal();
   const renamed = obj(await events.take("state", (d) => item(d, 5).ternSession === "durable"));
   expect(arr(renamed.ternSessions).map((t) => obj(t).name)).toEqual(["Default", "durable"]);
-  events.close();
   obj(arr(s.tree.sessions)[1]).name = "pi-durable";
   s.saveTree();
   s.signal();
+  // The next tests name pi-durable: wait until the server has read the restored tree.
+  await events.take("state", (d) => item(d, 5).ternSession === "pi-durable");
+  events.close();
 });
 
 test("new and resumed omps open in the named session; an unknown one is refused before Tern runs anything", async () => {
