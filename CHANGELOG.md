@@ -2,9 +2,21 @@
 
 ## Unreleased
 
+## 0.16.0 (2026-12-07)
+
 ### Features
 
-- A dot on the dock's About when a newer tern-awui is out; About names it, links What's new and shows how to update.
+- Every `call_user` call, refused ones too, is logged to `~/.config/tern-awui/call-log.jsonl`.
+- Calls that didn't reach you wait as missed calls, to call back when it suits you or dismiss.
+- A call your limits refuse tells the agent when the next call can ring.
+- New installs allow a call every 10 minutes and at most 8 calls a day.
+- The dock's About shows a dot and how to update when a newer tern-awui is out.
+- tern-awui+ shows session notifications and takes shares, as the installed web app does.
+
+### Fixes
+
+- tern-awui+ keeps its status and navigation bars dark when the phone is in light mode.
+- tern-awui+ shows text at the same size as the browser.
 
 ## 0.15.1 (2026-12-06)
 
