@@ -2,10 +2,6 @@
 
 ## Unreleased
 
-### Fixes
-
-- A tap beside a zoomed image closes the full-screen view too.
-
 ## 0.16.2 (2026-12-09)
 
 ### Features
