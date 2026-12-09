@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.16.2 (2026-12-09)
+
 ### Features
 
 - Double-tap the full-screen image view to zoom, and tap beside the image or press Back to close it.
