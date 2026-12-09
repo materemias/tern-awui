@@ -27,7 +27,7 @@ I built it for how I work. Tern stays open on the desktop, tern-awui sits next t
 - **omp can call you.** An agent with an emergency rings your Android phone ([more below](#omp-can-call-you)).
 - **Notifications.** A push when a session finishes or needs you, and an unread count on the app icon.
 - **Waiting.** With [Sterna](https://github.com/materemias/sterna), the sessions you set aside in Tern, grouped by who holds the next step, with **Done** and **Snooze**.
-- **And more.** Model, effort and role switching, the context gauge, rewind, `/btw`, subagents, swiping between sessions, sharing from other Android apps, continuing after a usage limit resets, plain terminals and Tern notes. A dot on **About** says when a newer tern-awui is out. [How it works](docs/architecture.md#features-in-detail) has every feature in detail.
+- **And more.** Model, effort and role switching, the context gauge, rewind, `/btw`, subagents, swiping between sessions, pinch-zooming images, sharing from other Android apps, continuing after a usage limit resets, plain terminals and Tern notes. A dot on **About** says when a newer tern-awui is out. [How it works](docs/architecture.md#features-in-detail) has every feature in detail.
 
 <details>
 <summary>Screenshots</summary>

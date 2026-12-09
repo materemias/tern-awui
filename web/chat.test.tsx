@@ -66,6 +66,12 @@ const click = async (el: Element | null | undefined) => {
     await settle();
   });
 };
+// Touches on `el`, one per x, all at y 100; none for a lift of the last finger.
+const touch = (el: Element, type: string, ...xs: number[]) =>
+  act(() => {
+    const touches = xs.map((x, identifier) => new Touch({ identifier, target: el, clientX: x, clientY: 100 }));
+    el.dispatchEvent(new TouchEvent(type, { touches, bubbles: true, cancelable: true }));
+  });
 const texts = (sel: string) => [...root.querySelectorAll(sel)].map((e) => e.textContent);
 const button = (label: string) => [...root.querySelectorAll("button")].find((b) => b.textContent?.startsWith(label));
 const show = (entries: ChatEntry[], readOnly = false) => act(() => render(<Chat entries={entries} block="5" rewind readOnly={readOnly} />, root));
@@ -353,6 +359,39 @@ describe("tool groups", () => {
     expect(root.querySelector<HTMLButtonElement>("[aria-label='Next image']")!.disabled).toBe(true);
     await act(() => { dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft" })); });
     expect(root.querySelector(".lightbox-count")!.textContent).toBe("2 / 3");
+  });
+
+  test("two fingers zoom the open image; a tap then unzooms it, and the next one closes", async () => {
+    await show([tools({ images: [{ src: "/img/1.png" }] })]);
+    await click(root.querySelector(".thumb"));
+    const strip = root.querySelector(".lightbox-strip")!;
+    const img = () => root.querySelector<HTMLImageElement>(".lightbox img")!;
+    await touch(strip, "touchstart", 100, 200);
+    await touch(strip, "touchmove", 50, 250);
+    expect(img().style.transform).toContain("scale(2)");
+    expect(strip.classList.contains("zoomed")).toBe(true);
+    await touch(strip, "touchend");
+    // The click a lifted pinch may fire is not a tap.
+    await click(root.querySelector(".lightbox"));
+    expect(img().style.transform).toContain("scale(2)");
+    await touch(strip, "touchstart", 150);
+    await touch(strip, "touchend");
+    await click(root.querySelector(".lightbox"));
+    expect(img().style.transform).toBe("");
+    await click(root.querySelector(".lightbox"));
+    expect(root.querySelector(".lightbox")).toBeNull();
+  });
+
+  test("a pinch let go barely zoomed springs back, so the view keeps paging", async () => {
+    await show([tools({ images: [{ src: "/img/1.png" }, { src: "/img/2.png" }] })]);
+    await click(root.querySelector(".thumb"));
+    const strip = root.querySelector(".lightbox-strip")!;
+    await touch(strip, "touchstart", 100, 200);
+    await touch(strip, "touchmove", 97, 203);
+    expect(strip.classList.contains("zoomed")).toBe(true);
+    await touch(strip, "touchend");
+    expect(strip.classList.contains("zoomed")).toBe(false);
+    expect(root.querySelector<HTMLImageElement>(".lightbox img")!.style.transform).toBe("");
   });
 
   test("a prompt's [Image #N] is a chip opening image N, its images follow the text numbered, and a folded turn previews its screenshots", async () => {

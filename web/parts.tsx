@@ -113,7 +113,23 @@ export function Thumbs({
   );
 }
 
-/** The full-screen view: one image per page in a snapping strip; a tap on it closes. */
+/** Two fingers' midpoint and spread. */
+const fingers = (t: TouchList) => ({
+  x: (t[0].clientX + t[1].clientX) / 2,
+  y: (t[0].clientY + t[1].clientY) / 2,
+  d: Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY),
+});
+const MAX_ZOOM = 5;
+// A pinch let go below this looks unzoomed, so it is: a zoomed view stops paging.
+const MIN_ZOOM = 1.1;
+// A pan shorter than this is a tap.
+const TAP_SLOP = 10;
+
+/**
+ * The full-screen view: one image per page in a snapping strip. Two fingers zoom the open image
+ * (the WebView and the page don't), one finger pans it while zoomed and the strip stops paging;
+ * a tap unzooms, or closes when not zoomed.
+ */
 function Lightbox({ images, start, close }: { images: Img[]; start: number; close: () => void }) {
   const strip = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState(start);
@@ -121,12 +137,100 @@ function Lightbox({ images, start, close }: { images: Img[]; start: number; clos
   const page = useRef(start);
   // Where a ‹ › or arrow-key scroll is heading: the pages it passes on the way don't count.
   const target = useRef<number | null>(null);
+  // The open page's zoom: its scale and its offset from the centre in px.
+  const zoom = useRef({ s: 1, x: 0, y: 0 });
+  const [zoomed, setZoomed] = useState(false);
+  // A pinch or pan ended: the click a browser may fire after lifting a pinch is not a tap.
+  const swallowClick = useRef(false);
+  // Kept inside the screen: a zoomed image's edge never pulls in past the strip's.
+  const setZoom = (s: number, x: number, y: number) => {
+    const el = strip.current;
+    const img = el?.children[page.current]?.querySelector("img");
+    if (!el || !img) return;
+    const bx = Math.max(0, (s * img.offsetWidth - el.clientWidth) / 2);
+    const by = Math.max(0, (s * img.offsetHeight - el.clientHeight) / 2);
+    const z = (zoom.current = { s, x: Math.min(bx, Math.max(-bx, x)), y: Math.min(by, Math.max(-by, y)) });
+    img.style.transform = s === 1 ? "" : `translate(${z.x}px, ${z.y}px) scale(${s})`;
+    setZoomed(s > 1);
+  };
   useLayoutEffect(() => {
     const el = strip.current;
     if (el) el.scrollLeft = start * el.clientWidth;
   }, []);
+  useEffect(() => {
+    const el = strip.current!;
+    let pinch: { s: number; d: number; cx: number; cy: number; qx: number; qy: number } | null = null;
+    let pan: { x: number; y: number; px: number; py: number; moved: boolean } | null = null;
+    // This touch sequence pinched or panned.
+    let gestured = false;
+    // A pinch keeps the image point under the fingers' midpoint there; a pan follows the finger.
+    const begin = (t: TouchList) => {
+      pinch = pan = null;
+      const z = zoom.current;
+      if (t.length >= 2) {
+        const f = fingers(t);
+        // Two touches at one point have no spread to scale from yet: the next move starts it.
+        if (!f.d) return;
+        const r = el.getBoundingClientRect();
+        const cx = r.left + r.width / 2;
+        const cy = r.top + r.height / 2;
+        pinch = { s: z.s, d: f.d, cx, cy, qx: (f.x - cx - z.x) / z.s, qy: (f.y - cy - z.y) / z.s };
+        gestured = true;
+      } else if (t.length === 1 && z.s > 1) pan = { x: z.x, y: z.y, px: t[0].clientX, py: t[0].clientY, moved: false };
+    };
+    const onStart = (e: TouchEvent) => {
+      if (e.touches.length === 1) gestured = swallowClick.current = false;
+      begin(e.touches);
+    };
+    const onMove = (e: TouchEvent) => {
+      const t = e.touches;
+      if (!pinch && t.length >= 2) begin(t);
+      if (pinch && t.length >= 2) {
+        const f = fingers(t);
+        const s = Math.min(MAX_ZOOM, Math.max(1, (pinch.s * f.d) / pinch.d));
+        setZoom(s, f.x - pinch.cx - s * pinch.qx, f.y - pinch.cy - s * pinch.qy);
+      } else if (pan && t.length === 1) {
+        const dx = t[0].clientX - pan.px;
+        const dy = t[0].clientY - pan.py;
+        // Within the slop it is still a tap: cancelling the move could cost the browser its click.
+        if (Math.hypot(dx, dy) > TAP_SLOP) pan.moved = gestured = true;
+        if (!pan.moved) return;
+        setZoom(zoom.current.s, pan.x + dx, pan.y + dy);
+      } else return;
+      if (e.cancelable) e.preventDefault();
+    };
+    const onEnd = (e: TouchEvent) => {
+      if (pinch && zoom.current.s < MIN_ZOOM) setZoom(1, 0, 0);
+      if (!e.touches.length && gestured) swallowClick.current = true;
+      begin(e.touches);
+    };
+    // A turned phone resizes the image: the offset is kept inside the new screen.
+    const onResize = () => {
+      const z = zoom.current;
+      if (z.s > 1) setZoom(z.s, z.x, z.y);
+    };
+    el.addEventListener("touchstart", onStart, { passive: true });
+    el.addEventListener("touchmove", onMove, { passive: false });
+    el.addEventListener("touchend", onEnd);
+    el.addEventListener("touchcancel", onEnd);
+    addEventListener("resize", onResize);
+    return () => {
+      el.removeEventListener("touchstart", onStart);
+      el.removeEventListener("touchmove", onMove);
+      el.removeEventListener("touchend", onEnd);
+      el.removeEventListener("touchcancel", onEnd);
+      removeEventListener("resize", onResize);
+    };
+  }, []);
+  const onTap = () => {
+    if (swallowClick.current) return void (swallowClick.current = false);
+    if (zoom.current.s > 1) setZoom(1, 0, 0);
+    else close();
+  };
   const move = (by: number) => {
     const n = Math.min(images.length - 1, Math.max(0, page.current + by));
+    if (n === page.current) return;
+    if (zoom.current.s > 1) setZoom(1, 0, 0);
     page.current = target.current = n;
     setAt(n);
     const el = strip.current;
@@ -152,6 +256,8 @@ function Lightbox({ images, start, close }: { images: Img[]; start: number; clos
       if (p !== target.current) return;
       target.current = null;
     }
+    // A swipe that a second finger turned into a pinch can still change page: the zoom stays behind.
+    if (p !== page.current && zoom.current.s > 1) setZoom(1, 0, 0);
     page.current = p;
     setAt(p);
   };
@@ -162,8 +268,8 @@ function Lightbox({ images, start, close }: { images: Img[]; start: number; clos
     move(by);
   };
   return (
-    <div class="lightbox" onClick={close}>
-      <div class="lightbox-strip" ref={strip} onScroll={onScroll} onPointerDown={takeOver} onWheel={takeOver}>
+    <div class="lightbox" onClick={onTap}>
+      <div class={`lightbox-strip${zoomed ? " zoomed" : ""}`} ref={strip} onScroll={onScroll} onPointerDown={takeOver} onWheel={takeOver}>
         {images.map((i, n) => (
           <div key={n} class="lightbox-page">
             <img src={i.src} alt="" />
