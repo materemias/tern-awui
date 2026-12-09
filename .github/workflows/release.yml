@@ -1,8 +1,10 @@
 name: Release
 
 # Pushing a `vX.Y.Z` tag publishes a GitHub release whose notes are the `## X.Y.Z (date)`
-# section of CHANGELOG.md. A missing or empty section fails the run instead of publishing. A push
-# to main that changes CHANGELOG.md rewrites the notes of every release whose section changed.
+# section of CHANGELOG.md. A missing or empty section fails the run instead of publishing. The
+# release carries the tern-awui+ APK only when the Android app changed since the previous tag, and
+# then README.md must already link that APK. A push to main that changes CHANGELOG.md rewrites the
+# notes of every release whose section changed.
 on:
   push:
     tags: ["v*"]
@@ -18,7 +20,21 @@ jobs:
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     steps:
+      # Every tag: the previous one is the baseline for whether the Android app changed.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Did the Android app change?
+        id: android
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          prev=$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_REF_NAME^" 2>/dev/null || true)
+          if [ -n "$prev" ] && git diff --quiet "$prev" "$GITHUB_REF_NAME" -- android assets/android-icon.png; then
+            echo "Android app unchanged since $prev: no APK"
+            exit 0
+          fi
+          grep -qF "releases/download/v$v/tern-awui-plus-$v.apk" README.md || { echo "README.md must link releases/download/v$v/tern-awui-plus-$v.apk"; exit 1; }
+          echo "build=true" >> "$GITHUB_OUTPUT"
       # Publish only a tag that typechecks, passes the platform suites and builds.
       - uses: oven-sh/setup-bun@v2
         with:
@@ -27,15 +43,18 @@ jobs:
       - run: bun run typecheck
       - run: bun test lib web test/install omp-extension/tern-mobile.test.ts
       - run: bun build.ts
-      # The phone app, signed with the release key from the repository secrets; every release carries it.
-      - uses: actions/setup-java@v4
+      # The phone app, signed with the release key from the repository secrets.
+      - if: steps.android.outputs.build == 'true'
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
-      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+      - if: steps.android.outputs.build == 'true'
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           packages: platforms;android-36 build-tools;36.0.0
       - name: Build the Android app
+        if: steps.android.outputs.build == 'true'
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           TERN_AWUI_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -49,11 +68,14 @@ jobs:
       - name: Release from CHANGELOG.md
         env:
           GH_TOKEN: ${{ github.token }}
+          APK: ${{ steps.android.outputs.build }}
         run: |
           v="${GITHUB_REF_NAME#v}"
           awk -v v="$v" '$0 ~ "^## "v" " {f=1; next} /^## /{f=0} f' CHANGELOG.md > notes.md
           grep -q '[^[:space:]]' notes.md || { echo "CHANGELOG.md has no notes under '## $v'"; exit 1; }
-          gh release create "$GITHUB_REF_NAME" --title "tern-awui $v" --notes-file notes.md --verify-tag "tern-awui-plus-$v.apk"
+          assets=()
+          [ "$APK" = true ] && assets=("tern-awui-plus-$v.apk")
+          gh release create "$GITHUB_REF_NAME" --title "tern-awui $v" --notes-file notes.md --verify-tag "${assets[@]}"
 
   sync:
     if: github.ref_type == 'branch'

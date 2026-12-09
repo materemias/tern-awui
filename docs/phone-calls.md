@@ -53,7 +53,7 @@ Both files stay on the desktop. The app holds no Firebase settings of its own an
 
 ## 2. Install the app
 
-On the phone, download `tern-awui-plus-<version>.apk` from the [latest release](https://github.com/materemias/tern-awui/releases/latest) and open it. Android asks once to allow installs from your browser or file manager. The app shows up as **tern-awui+**, with the ink tern head as its icon.
+On the phone, download the newest `tern-awui-plus-<version>.apk`, linked from the [README](../README.md#omp-can-call-you), and open it. A release carries a new APK only when the app changed, so the newest APK can be older than the newest release. Android asks once to allow installs from your browser or file manager. The app shows up as **tern-awui+**, with the ink tern head as its icon.
 
 To build it yourself, you need JDK 21 and the Android SDK (platform 36):
 

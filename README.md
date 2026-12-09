@@ -48,7 +48,7 @@ An agent with an emergency, or one you asked to call, rings your Android phone l
 
 [![An agent calls a locked Android phone: the call screen shows the session and why it calls, Mute silences the ring, the call is answered over the lock screen, the voice explains and its transcript appears, then the call is hung up](docs/call.gif)](docs/call.mp4)
 
-It takes the **tern-awui+** Android app, attached as an APK to every [release](https://github.com/materemias/tern-awui/releases/latest), and a free Firebase project of your own. [Phone calls from the agent](docs/phone-calls.md) walks through the setup in five steps. Between calls the app shows the web app and does everything the installed web app does, its session notifications and Share to included, so it can replace the home screen shortcut.
+It takes the **tern-awui+** Android app, [tern-awui-plus-0.16.2.apk](https://github.com/materemias/tern-awui/releases/download/v0.16.2/tern-awui-plus-0.16.2.apk) (the newest; a release carries a new APK only when the app changed), and a free Firebase project of your own. [Phone calls from the agent](docs/phone-calls.md) walks through the setup in five steps. Between calls the app shows the web app and does everything the installed web app does, its session notifications and Share to included, so it can replace the home screen shortcut.
 
 There is no iOS app yet, and contributions are welcome. The server rings Android phones through FCM; an iPhone app would need CallKit and PushKit, with the server sending through APNs. [The setup page](docs/phone-calls.md#no-iphone-app-yet) lists what that involves.
 

@@ -249,7 +249,7 @@ bun test test/e2e
 
 GitHub Actions (`.github/workflows/ci.yml`) runs the typecheck, the full suite with the browser tests and the build on Linux, and the platform suites on macOS and Windows.
 
-Releases: new entries go under `## Unreleased` at the top of `CHANGELOG.md`. To release, rename that heading to `## X.Y.Z (YYYY-MM-DD)`, set `version` in `package.json`, commit as `X.Y.Z`, then push an annotated tag `vX.Y.Z` (`git tag -a vX.Y.Z -m "tern-awui X.Y.Z"`). `.github/workflows/release.yml` then publishes a GitHub release whose notes are that changelog section; a missing or empty section fails the run instead of publishing.
+Releases: new entries go under `## Unreleased` at the top of `CHANGELOG.md`. To release, rename that heading to `## X.Y.Z (YYYY-MM-DD)`, set `version` in `package.json`, commit as `X.Y.Z`, then push an annotated tag `vX.Y.Z` (`git tag -a vX.Y.Z -m "tern-awui X.Y.Z"`). `.github/workflows/release.yml` then publishes a GitHub release whose notes are that changelog section; a missing or empty section fails the run instead of publishing. The release carries the tern-awui+ APK only when `android/` or `assets/android-icon.png` changed since the previous tag; then the release commit must also point the APK link in `README.md` (under *omp can call you*) at `releases/download/vX.Y.Z/tern-awui-plus-X.Y.Z.apk`, or the run fails before publishing.
 
 The browser suites use `playwright-core` with headless Chromium at phone size, 412×900, and desktop size, 1400×900. Set `TERN_AWUI_CHROMIUM` to its executable, or use an existing `~/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell`; the newest cached revision wins. The suites skip if neither exists. They do not download a browser.
 
