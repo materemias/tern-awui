@@ -66,11 +66,12 @@ const click = async (el: Element | null | undefined) => {
     await settle();
   });
 };
-// Touches on `el`, one per x, all at y 100; none for a lift of the last finger.
+// Touches on `el`, one per x, all at y 100; for touchend and touchcancel the fingers lifted, none still down.
 const touch = (el: Element, type: string, ...xs: number[]) =>
   act(() => {
-    const touches = xs.map((x, identifier) => new Touch({ identifier, target: el, clientX: x, clientY: 100 }));
-    el.dispatchEvent(new TouchEvent(type, { touches, bubbles: true, cancelable: true }));
+    const list = xs.map((x, identifier) => new Touch({ identifier, target: el, clientX: x, clientY: 100 }));
+    const lifted = type === "touchend" || type === "touchcancel";
+    el.dispatchEvent(new TouchEvent(type, { touches: lifted ? [] : list, changedTouches: list, bubbles: true, cancelable: true }));
   });
 const texts = (sel: string) => [...root.querySelectorAll(sel)].map((e) => e.textContent);
 const button = (label: string) => [...root.querySelectorAll("button")].find((b) => b.textContent?.startsWith(label));
@@ -339,7 +340,13 @@ describe("tool groups", () => {
     await click(thumbs[1]);
     expect(root.querySelector(".lightbox-count")!.textContent).toBe("2 / 2");
     expect(root.querySelector(".tools li")).toBeNull();
-    await click(root.querySelector(".lightbox"));
+    // A tap on the image is half of a double tap; one beside it closes, as do Escape and Back.
+    await click(root.querySelector(".lightbox img"));
+    expect(root.querySelector(".lightbox")).not.toBeNull();
+    await click(root.querySelector(".lightbox-page"));
+    expect(root.querySelector(".lightbox")).toBeNull();
+    await click(thumbs[0]);
+    await act(() => { dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
     expect(root.querySelector(".lightbox")).toBeNull();
   });
 
@@ -361,25 +368,82 @@ describe("tool groups", () => {
     expect(root.querySelector(".lightbox-count")!.textContent).toBe("2 / 3");
   });
 
-  test("two fingers zoom the open image; a tap then unzooms it, and the next one closes", async () => {
+  test("two fingers or a double tap zoom the open image, and a double tap or click zooms back out", async () => {
     await show([tools({ images: [{ src: "/img/1.png" }] })]);
     await click(root.querySelector(".thumb"));
     const strip = root.querySelector(".lightbox-strip")!;
-    const img = () => root.querySelector<HTMLImageElement>(".lightbox img")!;
+    const scale = () => root.querySelector<HTMLImageElement>(".lightbox img")!.style.transform.match(/scale\((.+)\)/)?.[1];
+    const tap = async (from: number, to = from) => {
+      await touch(strip, "touchstart", from);
+      await touch(strip, "touchend", to);
+    };
     await touch(strip, "touchstart", 100, 200);
     await touch(strip, "touchmove", 50, 250);
-    expect(img().style.transform).toContain("scale(2)");
+    expect(scale()).toBe("2");
     expect(strip.classList.contains("zoomed")).toBe(true);
     await touch(strip, "touchend");
-    // The click a lifted pinch may fire is not a tap.
-    await click(root.querySelector(".lightbox"));
-    expect(img().style.transform).toContain("scale(2)");
+    await tap(150);
+    expect(scale()).toBe("2");
+    await tap(155);
+    expect(scale()).toBeUndefined();
+    // Two swipes are no double tap; nor is a drag out and back, or a cancelled touch, before a tap.
+    await tap(100, 200);
+    await tap(100, 200);
+    expect(scale()).toBeUndefined();
     await touch(strip, "touchstart", 150);
-    await touch(strip, "touchend");
-    await click(root.querySelector(".lightbox"));
-    expect(img().style.transform).toBe("");
-    await click(root.querySelector(".lightbox"));
-    expect(root.querySelector(".lightbox")).toBeNull();
+    await touch(strip, "touchmove", 200);
+    await touch(strip, "touchend", 150);
+    await tap(150);
+    expect(scale()).toBeUndefined();
+    await touch(strip, "touchstart", 150);
+    await touch(strip, "touchcancel", 150);
+    await tap(150);
+    expect(scale()).toBeUndefined();
+    // A cancel also drops a pending first tap.
+    await touch(strip, "touchstart", 150);
+    await touch(strip, "touchcancel", 150);
+    await tap(150);
+    await tap(150);
+    expect(scale()).toBe("2.5");
+    const press = (pointerType: string) => act(() => { strip.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType })); });
+    const dblclick = () => act(() => { strip.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, clientX: 150, clientY: 100 })); });
+    // The dblclick a touch double tap may still bring is not a second toggle.
+    await press("touch");
+    await dblclick();
+    expect(scale()).toBe("2.5");
+    await press("mouse");
+    await press("mouse");
+    await dblclick();
+    expect(scale()).toBeUndefined();
+    expect(root.querySelector(".lightbox")).not.toBeNull();
+  });
+
+  test("only a tap beside an unzoomed image closes the view, not a pinch's click or a double click that opened it", async () => {
+    await show([tools({ images: [{ src: "/img/1.png" }] })]);
+    // The second press of a double click on the thumbnail lands in the view: no zoom.
+    await click(root.querySelector(".thumb"));
+    const strip = root.querySelector(".lightbox-strip")!;
+    const page = root.querySelector(".lightbox-page")!;
+    const img = root.querySelector<HTMLImageElement>(".lightbox img")!;
+    await act(() => { strip.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" })); });
+    await act(() => { strip.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+    expect(img.style.transform).toBe("");
+    // A pinch let go barely zoomed springs back: its click still does not close.
+    await touch(strip, "touchstart", 100, 200);
+    await touch(strip, "touchmove", 97, 203);
+    await touch(strip, "touchend", 97, 203);
+    expect(img.style.transform).toBe("");
+    await click(page);
+    expect(root.querySelector(".lightbox")).not.toBeNull();
+    // Zoomed, a tap beside the image may be the start of a pan.
+    await touch(strip, "touchstart", 100, 200);
+    await touch(strip, "touchmove", 50, 250);
+    await touch(strip, "touchend", 50, 250);
+    await touch(strip, "touchstart", 150);
+    await touch(strip, "touchend", 150);
+    await click(page);
+    expect(img.style.transform).toContain("scale(2)");
+    expect(root.querySelector(".lightbox")).not.toBeNull();
   });
 
   test("a pinch let go barely zoomed springs back, so the view keeps paging", async () => {
@@ -422,7 +486,7 @@ describe("tool groups", () => {
     expect(root.querySelector(".lightbox-count")!.textContent).toBe("2 / 2");
   });
 
-  test("back closes the lightbox, forward reopens it, and closing it by tap pops its history entry", async () => {
+  test("back closes the lightbox, forward reopens it, and closing it with Escape pops its history entry", async () => {
     await show([tools({ images: [{ src: "/img/1.png" }] })]);
     await click(root.querySelector(".thumb"));
     expect(history.state).toEqual({ lightbox: "/img/1.png" });
@@ -433,7 +497,7 @@ describe("tool groups", () => {
     await act(() => { dispatchEvent(new PopStateEvent("popstate")); });
     expect(root.querySelector(".lightbox img")!.getAttribute("src")).toBe("/img/1.png");
     expect(back).toHaveBeenCalledTimes(0);
-    await click(root.querySelector(".lightbox"));
+    await act(() => { dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
     expect(back).toHaveBeenCalledTimes(1);
   });
 
