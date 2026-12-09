@@ -258,9 +258,9 @@ function Lightbox({ images, start, close }: { images: Img[]; start: number; clos
   const onDblClick = (e: MouseEvent) => {
     if (presses.current >= 2) toggleZoom(e.clientX, e.clientY);
   };
-  // A tap beside an unzoomed image closes; beside a zoomed one it may start a pan.
+  // A tap beside the image closes, zoomed or not; a pan that started there moved, so it is no tap.
   const onBackdrop = (e: MouseEvent) => {
-    if (noTap.current || zoom.current.s > 1 || (e.target as Element).closest("img, button")) return;
+    if (noTap.current || (e.target as Element).closest("img, button")) return;
     close();
   };
   const move = (by: number) => {

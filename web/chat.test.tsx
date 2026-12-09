@@ -418,7 +418,7 @@ describe("tool groups", () => {
     expect(root.querySelector(".lightbox")).not.toBeNull();
   });
 
-  test("only a tap beside an unzoomed image closes the view, not a pinch's click or a double click that opened it", async () => {
+  test("a tap beside the image closes the view, zoomed or not; a pinch's or a pan's click and a double click that opened it don't", async () => {
     await show([tools({ images: [{ src: "/img/1.png" }] })]);
     // The second press of a double click on the thumbnail lands in the view: no zoom.
     await click(root.querySelector(".thumb"));
@@ -435,15 +435,20 @@ describe("tool groups", () => {
     expect(img.style.transform).toBe("");
     await click(page);
     expect(root.querySelector(".lightbox")).not.toBeNull();
-    // Zoomed, a tap beside the image may be the start of a pan.
+    // Zoomed, a pan that starts beside the image keeps it open; a still tap there closes.
     await touch(strip, "touchstart", 100, 200);
     await touch(strip, "touchmove", 50, 250);
     await touch(strip, "touchend", 50, 250);
     await touch(strip, "touchstart", 150);
-    await touch(strip, "touchend", 150);
+    await touch(strip, "touchmove", 190);
+    await touch(strip, "touchend", 190);
     await click(page);
     expect(img.style.transform).toContain("scale(2)");
     expect(root.querySelector(".lightbox")).not.toBeNull();
+    await touch(strip, "touchstart", 150);
+    await touch(strip, "touchend", 150);
+    await click(page);
+    expect(root.querySelector(".lightbox")).toBeNull();
   });
 
   test("a pinch let go barely zoomed springs back, so the view keeps paging", async () => {
