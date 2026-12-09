@@ -2,7 +2,14 @@
 
 ## Unreleased
 
+## 0.16.1 (2026-12-09)
+
+### Features
+
 - Pinch the full-screen image view to zoom an image, drag to pan it, tap to zoom back out.
+
+### Docs
+
 - `docs/architecture.md` keeps install, build, film and test notes to what you run.
 
 ## 0.16.0 (2026-12-07)
