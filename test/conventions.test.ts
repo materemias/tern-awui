@@ -86,7 +86,7 @@ describe("web client", () => {
 
   test("dist/app.js stays within its size budget", async () => {
     // Raise only for a growth worth its bytes, and say so in the reply.
-    const BUDGET = 276_000;
+    const BUDGET = 278_000;
     const size = statSync(join(await buildApp(), "app.js")).size;
     expect(size, `app.js is ${size} bytes, budget ${BUDGET}`).toBeLessThanOrEqual(BUDGET);
   });

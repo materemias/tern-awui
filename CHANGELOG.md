@@ -6,6 +6,10 @@
 
 - Browser blocks open as a screenshot of their page, and canvas blocks stay off the list.
 
+### Fixes
+
+- Stretches parse as omp-stretch 0.10.0 parses them, code blocks closing a long form included.
+
 ### Docs
 
 - The README links the newest tern-awui+ APK, which a release carries only when the app changed.
