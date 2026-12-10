@@ -319,7 +319,7 @@ export class TranscriptImages {
  * relative path, percent-decoded, its `?query`/`#fragment` dropped, relative ones against `dir`;
  * never a scheme, `//host` or `#…`.
  */
-function localImagePath(href: string, dir?: string, localDir?: string): string | null {
+export function localImagePath(href: string, dir?: string, localDir?: string): string | null {
   if (localDir && href.startsWith("local://")) {
     try {
       const file = resolve(localDir, decodeURIComponent(href.slice("local://".length).replace(/[?#].*$/s, "")));
