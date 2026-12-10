@@ -59,8 +59,8 @@ type Action =
 const actionArb: fc.Arbitrary<Action> = fc.oneof(
   { weight: 6, arbitrary: fc.record({ t: fc.constant("send" as const), text: fc.constantFrom("a", " a", "a ", "b", "fix it"), followUp: fc.boolean(), ok: fc.boolean() }) },
   { weight: 1, arbitrary: fc.constant({ t: "paste" as const }) },
-  { weight: 1, arbitrary: fc.record({ t: fc.constant("session" as const), id: fc.constantFrom("s", "t") }) },
-  { weight: 1, arbitrary: fc.record({ t: fc.constant("block" as const), id: fc.constantFrom("5", "6") }) },
+  { weight: 2, arbitrary: fc.record({ t: fc.constant("session" as const), id: fc.constantFrom("s", "t") }) },
+  { weight: 2, arbitrary: fc.record({ t: fc.constant("block" as const), id: fc.constantFrom("5", "6") }) },
 );
 
 type Sent = { url: string; sessionId: string; ok: boolean; body: { text: string; followUp?: boolean; images?: { data: string }[]; id?: unknown } };
@@ -151,6 +151,6 @@ test("a resend id is reused exactly for an unchanged retry of the same kind's fa
         last.set(followUp, { prompt, id, ok: s.ok });
       }
     }),
-    { numRuns: 80 },
+    { numRuns: 200 },
   );
 });
