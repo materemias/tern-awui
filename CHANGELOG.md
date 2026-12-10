@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.17.0 (2026-12-10)
+
 ### Features
 
 - Browser blocks open as a screenshot of their page, and canvas blocks stay off the list.
