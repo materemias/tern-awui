@@ -35,6 +35,15 @@ jobs:
           fi
           grep -qF "releases/download/v$v/tern-awui-plus-$v.apk" README.md || { echo "README.md must link releases/download/v$v/tern-awui-plus-$v.apk"; exit 1; }
           echo "build=true" >> "$GITHUB_OUTPUT"
+      # The phone parses stretches with omp-stretch: a release ships its latest one.
+      - name: Is omp-stretch pinned to its latest release?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pinned=$(jq -r '.dependencies["omp-stretch"]' package.json)
+          latest=$(gh api repos/materemias/omp-stretch/releases/latest -q .tag_name)
+          [ -n "$latest" ] || { echo "omp-stretch's latest release is unknown"; exit 1; }
+          [ "${pinned##*#}" = "$latest" ] || { echo "package.json pins omp-stretch ${pinned##*#}, its latest release is $latest: move the pin, bun install, retag"; exit 1; }
       # Publish only a tag that typechecks, passes the platform suites and builds.
       - uses: oven-sh/setup-bun@v2
         with:

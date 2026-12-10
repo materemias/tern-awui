@@ -14,6 +14,10 @@
 
 - The README links the newest tern-awui+ APK, which a release carries only when the app changed.
 
+### Internal
+
+- A release tag publishes only with omp-stretch pinned to its latest release.
+
 ## 0.16.2 (2026-12-09)
 
 ### Features
