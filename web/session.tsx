@@ -21,7 +21,7 @@ import { liveVoice, useSessionCall, VoiceBar, type SessionCall } from "./voice";
 export function Session({ block, callOnly = false }: { block: string; callOnly?: boolean }) {
   const [view, setView] = useState<View>("chat");
   // The server answers a chat request for a non-omp block with its screen.
-  const { state, waiting, chat, live, queued, run, context, btw, setBtw, screen, draft, doc, online, stretch, voice, approval, limit } = useStream(block, view);
+  const { state, waiting, chat, live, queued, run, context, btw, setBtw, screen, draft, doc, page, online, stretch, voice, approval, limit } = useStream(block, view);
   // Open stretches: the omp session's (stretch.ts) when it reports them, else this page's own.
   const [opened, setOpened] = useState<Record<string, string[]>>({});
   // Whether `opened` mirrors the pane: then losing the report (omp restarted without stretch.ts) drops
@@ -96,6 +96,11 @@ export function Session({ block, callOnly = false }: { block: string; callOnly?:
     a.closed = true;
     settleApproving();
   }, [approval]);
+  // A page reads from its top: its screenshot doesn't follow the end as output does.
+  const isPage = !!item?.page;
+  useEffect(() => {
+    if (isPage) pinned.current = false;
+  }, [isPage]);
 
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -184,8 +189,8 @@ export function Session({ block, callOnly = false }: { block: string; callOnly?:
         <div class="session-title">
           {item ? <Title item={item} /> : <div class="row-title">{block}</div>}
           <div class="row-meta">
-            {!(item?.doc && !shownState) && <Dot state={shownState} />}
-            <span>{shownState ?? (item?.doc ? (isNote(item.doc) ? "note" : "file") : "shell")}</span>
+            {!((item?.doc || item?.page) && !shownState) && <Dot state={shownState} />}
+            <span>{shownState ?? (item?.doc ? (isNote(item.doc) ? "note" : "file") : item?.page ? "page" : "shell")}</span>
             {item?.status && <span class="muted">{age(item.since, now)}</span>}
             {item && <span class="muted">{item.project}</span>}
             {item?.branch && (
@@ -238,7 +243,20 @@ export function Session({ block, callOnly = false }: { block: string; callOnly?:
             </button>
           )}
           {state && !item && <div class="empty">This block is gone.</div>}
-          {item?.doc ? (
+          {item?.page ? (
+            page ? (
+              <div class="page">
+                <a class="page-link" href={page.url || item.page} target="_blank" rel="noopener noreferrer">
+                  <span class="page-title">{page.title || page.url || item.page}</span>
+                  <span class="muted small">{page.url || item.page}</span>
+                </a>
+                <p class="page-note muted small">A picture of the page in Tern, refreshed every 10 s: taps on it do nothing. Open the address above to use the page.</p>
+                {page.image ? <img class="page-shot" src={page.image} alt={`The page ${page.title || page.url} as Tern shows it`} /> : <div class="empty">No picture of the page: {page.error}</div>}
+              </div>
+            ) : (
+              <div class="empty">Loading…</div>
+            )
+          ) : item?.doc ? (
             doc ? (
               doc.missing ? (
                 <div class="empty">The file is gone.</div>
@@ -304,7 +322,7 @@ export function Session({ block, callOnly = false }: { block: string; callOnly?:
           {working && item && <WorkingRow run={run} since={item.since} todo={todo} onTodo={() => jumpTodo(scroller.current, glide, pinned)} />}
           {item && <JobsStrip block={block} jobs={item.live?.jobs ?? []} subagents={item.agent?.subagents ?? 0} now={now} />}
         </div>
-        {!item?.doc && chat && view === "chat" && !atEnd && (
+        {!item?.doc && !item?.page && chat && view === "chat" && !atEnd && (
           <JumpButtons
             unread={unread}
             onLatest={() => scroller.current && glideTo(scroller.current, scroller.current.scrollHeight - scroller.current.clientHeight, glide, pinned)}
@@ -325,7 +343,7 @@ export function Session({ block, callOnly = false }: { block: string; callOnly?:
         </div>
       )}
       {isOmp && limit && !working && <LimitBar block={block} limit={limit} now={now} />}
-      {!item?.doc && (
+      {!item?.doc && !item?.page && (
         <Composer
           block={block}
           item={item}
@@ -772,8 +790,8 @@ function SessionMenu({ block, item }: { block: string; item: Item | undefined })
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
   }, [open]);
-  // Files and notes vanish from `tern ls` once parked, so only programs' panes get Park.
-  const park = item && !item.doc ? item : null;
+  // Files, notes and pages may vanish from `tern ls` once parked, so only programs' panes get Park.
+  const park = item && !item.doc && !item.page ? item : null;
   // A parked pane is in no tab, so the desktop can't show it until it is unparked.
   const show = !item?.parked;
   if (!park && !show) return null;

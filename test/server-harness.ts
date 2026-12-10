@@ -79,6 +79,13 @@ case "$1" in
   plugin) if [ -f "$TERN_FAKE_DIR/plugins.json" ]; then cat "$TERN_FAKE_DIR/plugins.json"; else printf '{"plugins":[]}'; fi ;;
   capture) if [ "$3" = --surfaces ] && [ -f "$TERN_FAKE_DIR/surfaces" ]; then cat "$TERN_FAKE_DIR/surfaces"; else printf '<pre>terminal output</pre>'; fi ;;
   events) exec /usr/bin/tail --pid="$PPID" --sleep-interval=0.05 -n +1 -F "$TERN_FAKE_DIR/events" ;;
+  # Browser ops, logged as calls: \`blocks\` lists the test's browser-blocks file, a capture answers a picture.
+  browser) printf '%s\\0' "$@" >> "$TERN_FAKE_DIR/calls"; printf '\\0' >> "$TERN_FAKE_DIR/calls"
+     case "$2" in
+       *'"blocks"'*) if [ -f "$TERN_FAKE_DIR/browser-blocks" ]; then cat "$TERN_FAKE_DIR/browser-blocks"; else printf '{"ok":{"blocks":[]}}'; fi ;;
+       *'"capture"'*) printf '{"ok":{"data":"SlBFRw==","mime":"image/jpeg","width":1280,"height":800}}' ;;
+       *) printf '{"ok":{}}' ;;
+     esac ;;
   *) printf '%s\\0' "$@" >> "$TERN_FAKE_DIR/calls"; printf '\\0' >> "$TERN_FAKE_DIR/calls"
      if [ -f "$TERN_FAKE_DIR/fail" ]; then cat "$TERN_FAKE_DIR/fail" >&2; fi
      if [ "$1" = new ]; then if [ -f "$TERN_FAKE_DIR/new-out" ]; then cat "$TERN_FAKE_DIR/new-out"; else printf '{"block":99}'; fi; fi

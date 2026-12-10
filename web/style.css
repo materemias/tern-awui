@@ -790,8 +790,14 @@ a.job:hover, .subagents-link:hover { background: var(--raise); }
 .mp-opt .seg button { flex: 1 1 auto; padding: 7px 6px; font-size: 13px; }
 @media (max-width: 480px) { .mp-label { width: 48px; } .mp-opt .seg button { font-size: 12.5px; padding: 7px 3px; } }
 
-/* Files and notes have no run state: keep the dot's space for alignment, drop the ring. */
+/* Files, notes and pages have no run state: keep the dot's space for alignment, drop the ring. */
 .doc-row .dot { visibility: hidden; }
+/* A browser block: its address as a link that opens the page here, then Tern's screenshot at the column's width. */
+.page-link { display: flex; flex-direction: column; gap: 2px; padding: 8px 0 10px; color: var(--fg); text-decoration: none; }
+.page-link .page-title { font-weight: 600; }
+.page-link .muted { overflow-wrap: anywhere; }
+.page-note { margin: 0 0 8px; }
+.page-shot { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 6px; }
 /* An opened document reads as a page: real heading sizes, a rule under the top levels. */
 .doc h1 { font-size: 22px; margin: .3em 0 .5em; }
 .doc h2 { font-size: 18px; margin-top: 1.5em; padding-bottom: .25em; border-bottom: 1px solid var(--line); }

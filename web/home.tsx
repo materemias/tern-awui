@@ -113,7 +113,7 @@ function Row({ item, now, selected, onPeek }: { item: Item; now: number; selecte
   );
   return (
     <a
-      class={`row st-${state ?? "shell"}${item.doc ? " doc-row" : ""}${stale ? " stale" : ""}${item.unseen ? ` unseen-${item.unseen}` : ""}${selected ? " selected" : ""}`}
+      class={`row st-${state ?? "shell"}${item.doc || item.page ? " doc-row" : ""}${stale ? " stale" : ""}${item.unseen ? ` unseen-${item.unseen}` : ""}${selected ? " selected" : ""}`}
       href={`#/b/${item.block}`}
       {...(onPeek ? handlers : {})}
       onClick={(e) => {

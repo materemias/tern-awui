@@ -2,7 +2,7 @@
 // shell, a file and parked panes, spread over three Tern sessions; closed sessions of omp, Claude
 // Code and Codex; and Sterna's waits. Times are relative to `now`, so the list reads
 // "2m ago" whenever it is opened.
-import type { Agent, ApprovalView, Ask, BtwHistoryRecord, CatalogModel, ChangedFile, ChatEntry, Closed, Item, Job, LimitView, Live, Role, StretchState, Subagent, TernSession, WaitingRow } from "./api";
+import type { Agent, ApprovalView, Ask, BtwHistoryRecord, CatalogModel, ChangedFile, ChatEntry, Closed, Item, Job, LimitView, Live, Page, Role, StretchState, Subagent, TernSession, WaitingRow } from "./api";
 import type { Wait } from "../lib/waiting-view";
 import type { Companion } from "../lib/companions";
 import { version } from "../package.json";
@@ -104,6 +104,7 @@ function omp(block: string, project: string, title: string, over: Partial<Item>)
     starting: false,
     since: 0,
     doc: null,
+    page: null,
     unseen: null,
     parked: false,
     ternSession: "Default",
@@ -241,6 +242,18 @@ const WHEEL_SHOT = `data:image/svg+xml;base64,${btoa(
     .map((i) => `<rect x="30" y="${150 + i * 44}" width="210" height="36" rx="8" fill="${i === 2 ? "#3d6fd1" : "#2a2e36"}"/><text x="46" y="${173 + i * 44}" font-family="sans-serif" font-size="13" fill="#e6e6e6">Session ${i + 1}</text>`)
     .join("")}<rect x="0" y="120" width="14" height="260" fill="#e0a43a" fill-opacity=".45"/></svg>`,
 )}`;
+
+/** The demo's browser block: the app's own preview, as Tern's screenshot of it. */
+export const DEMO_PAGE: Page = {
+  url: "http://localhost:5173/",
+  title: "tern-awui preview",
+  image: `data:image/svg+xml;base64,${btoa(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400"><rect width="640" height="400" fill="#f6f7f9"/><rect width="640" height="56" fill="#22252c"/><text x="24" y="36" font-family="sans-serif" font-size="20" fill="#e6e6e6">tern-awui preview</text>${[0, 1, 2]
+      .map((i) => `<rect x="24" y="${84 + i * 96}" width="592" height="76" rx="10" fill="#fff" stroke="#d8dbe0"/><text x="44" y="${128 + i * 96}" font-family="sans-serif" font-size="16" fill="#333">Card ${i + 1}</text>`)
+      .join("")}</svg>`,
+  )}`,
+  error: null,
+};
 
 const RELEASE_DOC = `# Release checklist
 
@@ -382,6 +395,17 @@ export function demoSessions(now: number): DemoSession[] {
       }),
       [],
       { doc: RELEASE_DOC, tokens: 0 },
+    ),
+    // A browser block: Tern's screenshot of its page.
+    session(
+      shell("33", "tern-awui", "localhost:5173", {
+        icon: "\u{F059F}",
+        branch: null,
+        since: t(35),
+        page: DEMO_PAGE.url,
+      }),
+      [],
+      { tokens: 0 },
     ),
     // A plain shell: no chat, its screen instead.
     session(

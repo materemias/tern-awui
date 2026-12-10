@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Features
+
+- Browser blocks open as a screenshot of their page, and canvas blocks stay off the list.
+
 ### Docs
 
 - The README links the newest tern-awui+ APK, which a release carries only when the app changed.

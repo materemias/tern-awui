@@ -77,6 +77,8 @@ export type Item = {
   starting: boolean;
   since: number;
   doc: string | null;
+  /** A browser block's page address: the phone shows its screenshot instead of a terminal. */
+  page: string | null;
   /** A finished turn or a wait on you that the phone hasn't opened yet. */
   unseen: "done" | "blocked" | null;
   /** Parked in Tern, its program still running: off the list, in the new-omp sheet's Parked tab. */
@@ -145,6 +147,8 @@ export type AdvisorNote = { advisor: string; severity: string; note: string };
 export type Img = { src: string };
 /** `imageSources`: a markdown file's local images (relative to it or absolute) as `/api/blob/…` URLs. */
 export type Doc = { text: string; markdown: boolean; imageSources?: Record<string, string>; missing: boolean; clipped: boolean };
+/** A browser block's page: its address and title, and a full-page screenshot (a data URL); `error` when Tern took none. */
+export type Page = { url: string; title: string; image: string | null; error: string | null };
 /** A model omp has credentials for, as the bridge lists it. */
 export type CatalogModel = { p: string; id: string; name: string; r: boolean; ctx: number; in: number; out: number; img: boolean };
 

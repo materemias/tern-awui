@@ -81,7 +81,7 @@ describe("demo backend", () => {
     const items = state.projects.flatMap((p) => p.items);
     // Each row opens its own session: a shared block id would show another row's content.
     expect(new Set(items.map((i) => i.block)).size).toBe(items.length);
-    expect(items.map((i) => i.status)).toEqual(["working", "blocked", "idle", null, null, "idle", "blocked", "idle", "idle", "idle", "idle", "idle", null]);
+    expect(items.map((i) => i.status)).toEqual(["working", "blocked", "idle", null, null, null, "idle", "blocked", "idle", "idle", "idle", "idle", "idle", null]);
     // The parked one is off the list, so it doesn't count.
     expect(state.counts).toEqual({ working: 1, blocked: 2, idle: 6 });
     // The list's eye has something to hide: two sessions are older than a day.
@@ -500,7 +500,7 @@ describe("the demo covers the server", () => {
     const { clock, server } = setup();
     const seen = new Set<string>();
     const sink = (block: string | null, view = "chat"): Sink => ({ block, view, sub: null, send: (event) => seen.add(event) });
-    for (const s of [sink(null), sink("16"), sink("23"), sink("17"), sink("13"), sink("11", "subagents"), sink("22")]) server.connect(s);
+    for (const s of [sink(null), sink("16"), sink("23"), sink("17"), sink("33"), sink("13"), sink("11", "subagents"), sink("22")]) server.connect(s);
     await post(server, "/api/blocks/22/submit", { text: "one" });
     await post(server, "/api/blocks/22/submit", { text: "two" });
     await post(server, "/api/blocks/16/btw", { text: "why?" });

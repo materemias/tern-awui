@@ -20,6 +20,7 @@ import {
   CATALOG,
   COMPANIONS,
   COMPLETIONS,
+  DEMO_PAGE,
   CONTEXT_WINDOW,
   DEEPEN,
   DENY_REASON_REPLY,
@@ -287,7 +288,7 @@ export class DemoServer {
         if (s.item.parked === (action === "park")) return ok;
         if (action === "unpark" && s.item.stranded)
           return json({ error: "It was parked in a Tern session that has closed since, so Tern can't bring it back. You can still open it here, or close it." }, 409);
-        if (s.item.doc) return json({ error: "Files and notes can't be parked from here: Tern's list loses them once parked" }, 409);
+        if (s.item.doc || s.item.page) return json({ error: "Files, notes and pages can't be parked from here" }, 409);
         const target = action === "unpark" ? this.ternSession(body) : null;
         if (target instanceof Response) return target;
         s.item.parked = action === "park";
@@ -421,6 +422,7 @@ export class DemoServer {
     if (sink.sub !== null) return sink.send("chat", { entries: s.subagentChats[sink.sub] ?? [] });
     if (sink.view === "subagents") return sink.send("subagents", s.subagents);
     if (s.item.doc) return sink.send("doc", { text: s.doc ?? "", markdown: true, missing: false, clipped: false });
+    if (s.item.page) return sink.send("page", DEMO_PAGE);
     if (s.item.agent && sink.view === "chat") return sink.send("chat", { entries: s.chat });
     sink.send("screen", { text: this.screen(s), html: false });
   }
@@ -929,7 +931,7 @@ export class DemoServer {
   private open(cwd: string, ternSession: string, title: string, resumed: string | null = null): Session {
     const block = String(this.nextBlock++);
     const project = this.sessions.find((s) => s.item.cwd === cwd)?.item.project ?? cwd.split("/").filter(Boolean).at(-1) ?? "home";
-    const item: Item = { block, icon: null, tag: null, title, cwd, project, branch: "main", agent: null, live: null, status: null, starting: true, since: this.clock.now(), doc: null, unseen: null, parked: false, ternSession, activity: null, stranded: false };
+    const item: Item = { block, icon: null, tag: null, title, cwd, project, branch: "main", agent: null, live: null, status: null, starting: true, since: this.clock.now(), doc: null, page: null, unseen: null, parked: false, ternSession, activity: null, stranded: false };
     const s: Session = { ...fresh({ item, chat: [], screen: "", subagents: [], subagentChats: {}, tokens: 9_000, doc: null, approval: null, approve: null, stretch: null, btw: [], limit: null }), resumed };
     this.sessions.push(s);
     return s;

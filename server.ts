@@ -67,6 +67,10 @@ const SCREEN_LINES = 160;
 const CLOSED_LIMIT = 100;
 /** Screen polls: shells echo typing, so they go faster than an omp's Raw screen. */
 const SCREEN_POLL_MS = { terminal: 450, agent: 1200 };
+/** A browser block's screenshot: a full-page capture costs Tern a moment, and a phone reads a page slower than a shell. */
+const PAGE_POLL_MS = 10_000;
+/** Which browser blocks Tern's window can capture is asked again after this long, though the pages didn't change. */
+const PAGES_TTL_MS = 60_000;
 const BRIDGE_REPLY_MS = 2000;
 /** omp signals a voice call to OpenAI and opens its control socket before it answers. */
 const VOICE_START_MS = 30_000;
@@ -954,6 +958,8 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     since: number;
     /** File blocks (Tern notes and opened files): the path shown read-only instead of a terminal. */
     doc: string | null;
+    /** Browser blocks: the page's address; the phone shows a screenshot of the page instead of a terminal. */
+    page: string | null;
     /** An update the phone hasn't opened: a finished turn or a wait on the user. */
     unseen: "done" | "blocked" | null;
     /** Parked in Tern: out of every tab, its program still running. The list leaves it out; the new-omp sheet's Parked tab shows it. */
@@ -965,6 +971,9 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     /** What it does or asks right now: omp's working-row intent while working, the ask's question while blocked. */
     activity: string | null;
   };
+
+  /** A browser block's page as the phone shows it (`page` events). */
+  type PageShot = { url: string; title: string; image: string | null; error: string | null };
 
   type State = {
     projects: { name: string; items: Item[] }[];
@@ -1134,6 +1143,46 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     }
   }
 
+  /**
+   * The browser blocks `tern browser` can capture: those of the first Tern window, the one it addresses
+   * without `--window`. A page elsewhere has no picture the phone could show, so the list leaves it
+   * out. Asked only while `tern ls` lists a browser block, again once those change or after
+   * `PAGES_TTL_MS` (a page's window opened or closed meanwhile); a failed ask isn't kept and lists none.
+   */
+  let pagesCache: { key: string; at: number; value: Promise<Set<string> | null> } | null = null;
+  async function ternPages(tree: Promise<{ out: string; error: string | null }>): Promise<Set<string>> {
+    let parsed: Obj = {};
+    try {
+      parsed = obj(JSON.parse((await tree).out));
+    } catch {}
+    const ids = [...arr(parsed.sessions).map(obj).flatMap((s) => arr(s.tabs).flatMap((t) => arr(obj(t).blocks))), ...arr(parsed.detached)]
+      .map(obj)
+      .filter((b) => str(b.browser))
+      .map((b) => String(b.id))
+      .sort();
+    if (!ids.length) return new Set();
+    const key = ids.join(",");
+    let entry = pagesCache;
+    if (entry?.key !== key || Date.now() - entry.at > PAGES_TTL_MS) {
+      const asked = {
+        key,
+        at: Date.now(),
+        value: tern(["browser", '{"op":"blocks"}', "--timeout", "5"]).then(({ out }) => {
+          try {
+            return new Set(arr(obj(obj(JSON.parse(out)).ok).blocks).map((p) => String(obj(p).block)));
+          } catch {
+            return null;
+          }
+        }),
+      };
+      pagesCache = entry = asked;
+      void asked.value.then((v) => {
+        if (!v && pagesCache === asked) pagesCache = null;
+      });
+    }
+    return (await entry.value) ?? new Set();
+  }
+
   /** tern-awui's Tern plugin as `tern plugin list` reports it (undefined: not installed); `failed` when that list can't be read. */
   async function ternPlugin(): Promise<{ plugin?: Obj; failed?: string }> {
     const plugins = await tern(["plugin", "list", "--json"]);
@@ -1152,7 +1201,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
 
   async function buildState(): Promise<State> {
     const treeCall = ternTree();
-    const [ls, agents, settings, decks] = await Promise.all([treeCall, readAgents(), ompSettings(), ternDecks(treeCall)]);
+    const [ls, agents, settings, decks, pages] = await Promise.all([treeCall, readAgents(), ompSettings(), ternDecks(treeCall), ternPages(treeCall)]);
     let tree: Obj = {};
     try {
       tree = obj(JSON.parse(ls.out));
@@ -1181,16 +1230,22 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     const repos = new Map(await Promise.all(cwds.map((cwd) => repoOf(cwd, HOME, invalidateState).then((r) => [cwd, r] as const))));
     for (const b of blocks) {
       const id = String(b.id);
+      const file = str(b.file);
+      const page = str(b.browser) || null;
+      const program = str(b.program);
+      // Canvas blocks (whiteboards, plugin panels, `tern.canvas`) and Tern's other native blocks (listed
+      // with an empty program) have no terminal, file or page the phone could show, and a page outside
+      // the window `tern browser` reaches has no picture: the list leaves them out.
+      if (page ? !pages.has(id) : !file && (b.canvas != null || b.program === "" || program.startsWith("tern."))) continue;
       const agent = agents.get(id) ?? null;
       const bridge = bridges.get(id);
       const cwd = str(b.cwd, HOME);
-      const file = str(b.file);
       const note = /^note:([0-9a-f]+)$/.exec(file)?.[1];
       const doc = note ? join(NOTES_DIR, `${note}.md`) : file && isAbsolute(file) ? file : null;
-      // Tern leaves file blocks untitled: name them after the file, with a file-type glyph.
-      const raw = str(b.title).trim() || (note ? "Note" : doc ? basename(doc) : basename(str(b.program, id)));
+      // Tern leaves file and browser blocks untitled: name them after the file or the page's host, with a glyph.
+      const raw = str(b.title).trim() || (note ? "Note" : doc ? basename(doc) : page ? URL.parse(page)?.host || page : basename(str(b.program, id)));
       const t = splitTitle(raw);
-      const icon = t.icon ?? (doc ? docIcon(doc, !!note) : null);
+      const icon = t.icon ?? (doc ? docIcon(doc, !!note) : page ? "\u{F059F}" /* md-web */ : null);
       const { project, branch } = repos.get(cwd)!;
       const status = bridge?.state.status || null;
       // The bridge's clock starts at its connect; an idle session dates from its last entry.
@@ -1208,7 +1263,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
         title: t.title,
         cwd,
         project,
-        branch: doc ? null : branch,
+        branch: doc || page ? null : branch,
         agent,
         live: bridge
           ? {
@@ -1235,6 +1290,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
               : null,
         since,
         doc,
+        page,
         unseen: unseen.get(id) ?? null,
         parked: parked.has(id),
         stranded: stranded.has(id),
@@ -1592,6 +1648,36 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     if (!agent) return { text: (await tern(["capture", block, "--html"], 15_000)).out, html: true };
     const { out } = await tern(["capture", block, "--surfaces"], 15_000);
     return { text: out.replace(/\s+$/, "").split("\n").slice(-SCREEN_LINES).join("\n"), html: false };
+  }
+
+  /**
+   * A browser block's page: its address and title, and a full-page JPEG as a data URL; `error` when
+   * Tern couldn't take one (the block sits in another window, the page failed). A capture makes the
+   * page driven, so a page no script drove before is released again, its settings untouched; one a
+   * script drives stays as it was.
+   */
+  async function readPage(block: string): Promise<PageShot> {
+    const op = async (o: string): Promise<{ ok: Obj; error: string | null }> => {
+      const { out, error } = await tern(["browser", o, "--timeout", "15"], 20_000);
+      try {
+        const res = obj(JSON.parse(out));
+        return { ok: obj(res.ok), error: res.error ? str(obj(res.error).message, "failed") : null };
+      } catch {
+        return { ok: {}, error: error ?? "unreadable answer" };
+      }
+    };
+    const listed = await op('{"op":"blocks"}');
+    const known = arr(listed.ok.blocks).map(obj).find((p) => String(p.block) === block);
+    if (!known) return { url: "", title: "", image: null, error: listed.error ?? "Tern's window doesn't show this page" };
+    const shot = await op(`{"op":"capture","block":${block},"full":true,"format":"jpeg","quality":70}`);
+    if (known.driven !== true) await op(`{"op":"release","block":${block}}`);
+    const data = str(shot.ok.data);
+    return {
+      url: str(known.url),
+      title: str(known.title),
+      image: data ? `data:${str(shot.ok.mime, "image/jpeg")};base64,${data}` : null,
+      error: data ? null : (shot.error ?? "no picture"),
+    };
   }
 
   /**
@@ -2112,6 +2198,17 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
                   sendChat(sent);
                 }
               }
+            } else if (item?.page) {
+              follow(null);
+              // Like screens: every phone on this page shares one capture per slot.
+              const slot = String(Math.floor(Date.now() / PAGE_POLL_MS));
+              const page = await sharedRead(`page:${item.block}`, slot, () => readPage(item.block));
+              const etag = `${page.url}\n${page.title}\n${page.error}\n${page.image}`;
+              if (etag !== lastDetail) {
+                lastDetail = etag;
+                send("page", page);
+              }
+              if (!stop) timer = setTimeout(check, PAGE_POLL_MS - (Date.now() % PAGE_POLL_MS) + 5);
             } else if (item?.doc) {
               const path = item.doc;
               follow(path);
@@ -2528,7 +2625,8 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
           if (action === "unpark" && item.stranded)
             return json({ error: "It was parked in a Tern session that has closed since, so Tern can't bring it back. You can still open it here, or close it." }, 409);
           // A parked file block drops out of `tern ls` altogether: the phone could neither see nor unpark it.
-          if (item.doc) return json({ error: "Files and notes can't be parked from here: Tern's list loses them once parked" }, 409);
+          // Pages stay put too, as unparking one is untried.
+          if (item.doc || item.page) return json({ error: "Files, notes and pages can't be parked from here" }, 409);
           // An unpark may name the Tern session whose new tab takes the pane.
           const session = action === "unpark" ? await launchSession(body) : null;
           if (session && "status" in session) return json(session.body, session.status);

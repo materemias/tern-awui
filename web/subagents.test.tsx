@@ -38,6 +38,7 @@ function item(jobs: Job[]): Item {
     since: NOW,
     starting: false,
     doc: null,
+    page: null,
     unseen: null,
     parked: false,
     ternSession: null,

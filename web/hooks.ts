@@ -1,6 +1,6 @@
 // The app's hooks: the clock, the route and back navigation, the layout, and the server stream.
 import { useEffect, useState } from "preact/hooks";
-import type { ApprovalView, Btw, ChatEntry, ContextUse, Doc, Item, LimitView, Run, State, StretchState, Subagent, Voice, Waiting } from "./api";
+import type { ApprovalView, Btw, ChatEntry, ContextUse, Doc, Item, LimitView, Page, Run, State, StretchState, Subagent, Voice, Waiting } from "./api";
 import { backStep, inheritOrigin, parseRoute, trackOrigin, type Route } from "./lib";
 import { applyStatePatch } from "../lib/state-patch";
 import { applyChatPatch } from "../lib/chat-patch";
@@ -236,6 +236,7 @@ export function useStream(block: string | null, view: View, sub: string | null =
   const [screen, setScreen] = useState<{ text: string; html: boolean } | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [doc, setDoc] = useState<Doc | null>(null);
+  const [page, setPage] = useState<Page | null>(null);
   /** The assistant message omp is writing now; kept after it ends until the transcript has it. */
   const [live, setLive] = useState<string | null>(null);
   /** Prompts omp holds for the running turn: steers, or follow-ups for after it ends. */
@@ -259,6 +260,7 @@ export function useStream(block: string | null, view: View, sub: string | null =
     setChat(null);
     setSubagents(null);
     setScreen(null);
+    setPage(null);
     setLive(null);
     setQueued([]);
     setStretch(null);
@@ -399,6 +401,7 @@ export function useStream(block: string | null, view: View, sub: string | null =
       src.addEventListener("limit", (e) => setLimit(JSON.parse(e.data)));
       src.addEventListener("voice", (e) => setVoice(JSON.parse(e.data)));
       src.addEventListener("doc", (e) => setDoc(JSON.parse(e.data)));
+      src.addEventListener("page", (e) => setPage(JSON.parse(e.data)));
       src.addEventListener("subagents", (e) => setSubagents(JSON.parse(e.data)));
       src.addEventListener("waiting", (e) => setWaiting(JSON.parse(e.data)));
     };
@@ -449,5 +452,5 @@ export function useStream(block: string | null, view: View, sub: string | null =
       if ("serviceWorker" in navigator) navigator.serviceWorker.removeEventListener("message", onWorkerMessage);
     };
   }, [block, view, sub]);
-  return { state, waiting, chat, subagents, live, queued, run, context, btw, setBtw, screen, draft, doc, online, stretch, voice, approval, limit };
+  return { state, waiting, chat, subagents, live, queued, run, context, btw, setBtw, screen, draft, doc, page, online, stretch, voice, approval, limit };
 }

@@ -63,6 +63,7 @@ function item(over: Partial<Item> = {}): Item {
     since: NOW - 60_000,
     starting: false,
     doc: null,
+    page: null,
     unseen: null,
     parked: false,
     ternSession: null,

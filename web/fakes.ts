@@ -170,6 +170,7 @@ export function item(over: Partial<Item> = {}): Item {
     since: 0,
     starting: false,
     doc: null,
+    page: null,
     unseen: null,
     parked: false,
     ternSession: null,
