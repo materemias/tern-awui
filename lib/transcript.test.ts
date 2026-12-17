@@ -640,6 +640,29 @@ describe("parseChat asks and advisor notes", () => {
     expect(plain.images).toBeUndefined();
   });
 
+  test("images pasted into a free-text answer (omp ≥ 19.4.9) number after the notes' images", () => {
+    const t = new Transcript();
+    t.user("decide", 0);
+    t.assistant([ask("q1")], 10, { stop: "toolUse" });
+    t.result("q1", "ask", 11, {
+      content: [
+        { type: "text", text: "User answers: …" },
+        { type: "image", data: "AAAA", mimeType: "image/png" },
+        { type: "image", data: "BBBB", mimeType: "image/png" },
+      ],
+      details: {
+        answers: [
+          { name: "pick", question: "Which?", answer: "B" },
+          { name: "why", question: "Why?", answer: "[Image #2, 4x4] from the board" },
+        ],
+        notes: [{ name: "pick", question: "Which?", option: "B", value: "b", text: "[Image #1, 4x4]" }],
+      },
+    });
+    const [entry] = only(parseChat(t.lines(), "", 80).entries, "ask");
+    expect(entry.answer).toBe('Which?: B\n  Note on "B": [Image #1, 4x4]\nWhy?: [Image #2, 4x4] from the board');
+    expect(entry.images).toEqual([{ src: "data:image/png;base64,AAAA" }, { src: "data:image/png;base64,BBBB" }]);
+  });
+
   test("advisor notes keep their advisor and severity (default `note`); empty notes drop", () => {
     const t = new Transcript();
     t.user("go", 0);
