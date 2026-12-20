@@ -93,8 +93,13 @@ describe.skipIf(!CHROMIUM)("phone session: transcript", () => {
 
   test("queued Nerd Font markers render with the bundled symbols font without changing their text", session(async ({ agent, app }) => {
     const text = "1. \uea61 ponytail-audit and fix what you find\n2. \uf03e #1";
-    agent.report({ queued: [{ text, followUp: true }] });
     const { page, context } = app;
+    const chunks: string[] = [];
+    page.on("request", (r) => {
+      const block = /^\/symbols\/([0-9a-f]+)-[0-9a-f]{8}\.woff2$/.exec(new URL(r.url()).pathname)?.[1];
+      if (block) chunks.push(block);
+    });
+    agent.report({ queued: [{ text, followUp: true }] });
     await texts(page.locator(".queued-text"), [text]);
     await page.evaluate(() => document.fonts.ready);
     const cdp = await context.newCDPSession(page);
@@ -104,7 +109,11 @@ describe.skipIf(!CHROMIUM)("phone session: transcript", () => {
       const { root } = await cdp.send("DOM.getDocument");
       const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector: ".queued-text" });
       const { fonts } = await cdp.send("CSS.getPlatformFontsForNode", { nodeId });
-      expect(fonts.find((font) => font.familyName === "Symbols Nerd Font" && font.isCustomFont)?.glyphCount).toBe(2);
+      // One platform font per chunk: the two markers sit in different 256-codepoint blocks.
+      const custom = fonts.filter((font) => font.familyName === "Symbols Nerd Font" && font.isCustomFont);
+      expect(custom.reduce((sum, font) => sum + font.glyphCount, 0)).toBe(2);
+      // The markers fetch their two blocks' chunks only, not the whole font.
+      expect(chunks.sort()).toEqual(["ea", "f0"]);
       expect(await page.locator(".queued-text").textContent()).toBe(text);
     } finally {
       await cdp.detach();

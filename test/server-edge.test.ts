@@ -273,14 +273,17 @@ describe("static app", () => {
     expect(await unbuilt.text()).toContain("bun run build");
     writeFileSync(`${dist}/index.html`, "<!doctype html>app");
     writeFileSync(`${dist}/app.js`, "console.log(1)");
-    writeFileSync(`${dist}/symbols.woff2`, "font");
+    mkdirSync(`${dist}/symbols`);
+    writeFileSync(`${dist}/symbols/ea-0f3ac779.woff2`, "font");
     const index = await s.get("/");
     expect(await index.text()).toBe("<!doctype html>app");
     expect(index.headers.get("cache-control")).toBe("no-cache");
     expect(await (await s.get("/app.js")).text()).toBe("console.log(1)");
     // Client-side routes get the app.
     expect(await (await s.get("/some/route")).text()).toBe("<!doctype html>app");
-    expect((await s.get("/symbols.woff2")).headers.get("cache-control")).toBe("max-age=604800");
+    const chunk = await s.get("/symbols/ea-0f3ac779.woff2");
+    expect(await chunk.text()).toBe("font");
+    expect(chunk.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
     const escape = await s.get("/x..y");
     expect(escape.status).toBe(400);
     expect(await escape.text()).toBe("bad path");

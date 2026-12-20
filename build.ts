@@ -1,7 +1,7 @@
 // Bundles web/app.tsx and copies the static files and the prebuilt assets (see assets.ts) into dist/.
 // The release's id, a hash of its files, goes into the bundle and dist/build-id: open pages whose
 // id differs from the server's reload (web/hooks.ts).
-import { rmSync, mkdtempSync, copyFileSync, renameSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { rmSync, mkdtempSync, mkdirSync, copyFileSync, renameSync, readFileSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { brotliCompressSync, constants } from "node:zlib";
@@ -26,10 +26,23 @@ try {
     throw new Error("build failed");
   }
 
-  for (const f of ["index.html", "style.css", "manifest.webmanifest", "sw.js"]) copyFileSync(join(root, "web", f), join(staging, f));
-  for (const f of ["icon-v3-32.png", "icon-v3-180.png", "icon-v3-192.png", "icon-v3-512.png", "icon-v3-maskable-512.png", "symbols.woff2"]) copyFileSync(join(root, "assets", f), join(staging, f));
+  for (const f of ["index.html", "manifest.webmanifest", "sw.js"]) copyFileSync(join(root, "web", f), join(staging, f));
+  for (const f of ["icon-v3-32.png", "icon-v3-180.png", "icon-v3-192.png", "icon-v3-512.png", "icon-v3-maskable-512.png"]) copyFileSync(join(root, "assets", f), join(staging, f));
+  // The symbols font's @font-face rules (assets.ts) go first in style.css; every chunk they name is copied, so a missing one fails the build.
+  const fonts = readFileSync(join(root, "assets", "symbols", "symbols.css"), "utf8");
+  const chunks = [...fonts.matchAll(/url\("(symbols\/[0-9a-f]+-[0-9a-f]{8}\.woff2)"\)/g)].map(([, f]) => f);
+  if (chunks.length !== fonts.split("@font-face").length - 1) throw new Error("symbols.css holds a rule whose chunk build.ts can't find");
+  mkdirSync(join(staging, "symbols"));
+  for (const f of chunks) copyFileSync(join(root, "assets", f), join(staging, f));
+  writeFileSync(join(staging, "style.css"), fonts + readFileSync(join(root, "web", "style.css"), "utf8"));
+  // app.js's static imports are found only once it has downloaded: preloading them saves a round trip on a cold start.
+  const imports = [...readFileSync(join(staging, "app.js"), "utf8").matchAll(/(?:from|import)"\.\/(chunk-[a-z0-9]+\.js)"/g)].map(([, f]) => f);
+  const preloads = [...new Set(imports)].map((f) => `    <link rel="modulepreload" href="/${f}" />\n`).join("");
+  const html = readFileSync(join(staging, "index.html"), "utf8");
+  if (preloads && !html.includes("  </head>")) throw new Error("index.html has no </head> for the chunk preloads");
+  writeFileSync(join(staging, "index.html"), html.replace("  </head>", `${preloads}  </head>`));
   // Hashed with the placeholder in place, so an unchanged rebuild keeps its id and reloads nothing.
-  const files = readdirSync(staging).sort();
+  const files = [...new Bun.Glob("**").scanSync({ cwd: staging })].sort();
   const hash = createHash("sha256");
   for (const f of files) hash.update(`${f}\0`).update(readFileSync(join(staging, f)));
   const id = hash.digest("hex").slice(0, 16);

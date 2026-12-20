@@ -18,7 +18,7 @@ I built it for how I work. Tern stays open on the desktop, tern-awui sits next t
 
 ## Features
 
-- **Every session at a glance.** Working, waiting on you or idle, grouped by git repository, newest activity first. A red row waits on you, and a long press shows omp's recap.
+- **Every session at a glance.** Working, waiting on you or idle, grouped by git repository, newest activity first. A red row waits on you, and a long press shows omp's recap. Title icons load fast on mobile data: the app fetches only the icon glyphs it shows.
 - **One answer per turn.** A session reads as a chat. Each prompt gets one line, such as `Worked 7m12s · 38 tools · 3 failed`, then the final reply; a tap shows the work behind it.
 - **Reply and steer.** Send a prompt, steer the running turn, queue a follow-up or stop the agent, with photos and omp's `/command` and `@file` completions.
 - **Questions and approvals in one tap.** Fill in `ask` forms, approve a tool call once, or deny it with a reason the agent reads.

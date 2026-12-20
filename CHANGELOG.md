@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixes
+
+- The app's first load fetches only the icon glyphs it shows, so title icons appear sooner.
+- A cold start fetches the app's code in one round trip fewer.
+
 ### Internal
 
 - `bun run test` runs the whole suite in parallel in about 3 seconds.

@@ -2,7 +2,7 @@
 // web/demo.ts, with the in-page fake backend (web/demo-backend.ts) and sample sessions. Every
 // path is relative, so the site works under a sub-path such as https://<user>.github.io/tern-awui/.
 // dist/ is not touched: the demo's code never reaches the production bundle.
-import { chmodSync, copyFileSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CSP } from "./server";
 
@@ -54,11 +54,15 @@ try {
   if (/(?:src|href)="\//.test(html)) throw new Error("index.html still holds a root-absolute path");
   writeFileSync(join(staging, "index.html"), html);
 
-  // Relative to the stylesheet itself.
-  const css = swap(readFileSync(join(root, "web", "style.css"), "utf8"), 'url("/symbols.woff2")', 'url("symbols.woff2")', "style.css");
-  writeFileSync(join(staging, "style.css"), css);
+  // The symbols font's rules and chunks as in build.ts; their URLs are already relative to the stylesheet.
+  const fonts = readFileSync(join(root, "assets", "symbols", "symbols.css"), "utf8");
+  const chunks = [...fonts.matchAll(/url\("(symbols\/[0-9a-f]+-[0-9a-f]{8}\.woff2)"\)/g)].map(([, f]) => f);
+  if (chunks.length !== fonts.split("@font-face").length - 1) throw new Error("symbols.css holds a rule whose chunk build-demo.ts can't find");
+  mkdirSync(join(staging, "symbols"));
+  for (const f of chunks) copyFileSync(join(root, "assets", f), join(staging, f));
+  writeFileSync(join(staging, "style.css"), fonts + readFileSync(join(root, "web", "style.css"), "utf8"));
   copyFileSync(join(root, "web", "demo.css"), join(staging, "demo.css"));
-  for (const f of ["icon-v3-32.png", "icon-v3-180.png", "symbols.woff2"]) copyFileSync(join(root, "assets", f), join(staging, f));
+  for (const f of ["icon-v3-32.png", "icon-v3-180.png"]) copyFileSync(join(root, "assets", f), join(staging, f));
 
   // mkdtemp makes it owner-only; GitHub Pages serves what its artifact can read.
   chmodSync(staging, 0o755);

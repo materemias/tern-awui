@@ -3002,10 +3002,8 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
         const body = br && (await br.exists()) ? br : file;
         const headers: Record<string, string> = { "content-type": file.type, vary: "accept-encoding", "content-security-policy": CSP };
         if (body !== file) headers["content-encoding"] = "br";
-        // Chunks are named by their content: a new build gets new names.
-        if (/^chunk-[a-z0-9]+\.js$/.test(name)) headers["cache-control"] = "public, max-age=31536000, immutable";
-        // The 1 MB symbols font changes only with the Nerd Font package.
-        else if (name === "symbols.woff2") headers["cache-control"] = "max-age=604800";
+        // Chunks, the font's too, are named by their content: a new build gets new names.
+        if (/^(chunk-[a-z0-9]+\.js|symbols\/[0-9a-f]+-[0-9a-f]{8}\.woff2)$/.test(name)) headers["cache-control"] = "public, max-age=31536000, immutable";
         else {
           headers["cache-control"] = "no-cache";
           // The build id hashes every file in dist/: an unchanged build answers a revalidation with 304.

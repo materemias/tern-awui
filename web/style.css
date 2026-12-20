@@ -1,4 +1,4 @@
-@font-face { font-family: "Symbols Nerd Font"; src: url("/symbols.woff2") format("woff2"); font-display: block; }
+/* The symbols font's @font-face rules, one per chunk, come from assets/symbols/symbols.css: build.ts puts them before this file. */
 :root {
   --bg: #111317;
   --panel: #171a1f;
