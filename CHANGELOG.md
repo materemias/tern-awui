@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixes
+
+- Steers sent from omp's `/btw` show in the chat as `btw →` prompts.
+- Skill commands and collab guests' prompts show in the chat as prompts.
+- A turn steered mid-run lists every file it changed.
+
 ## 0.17.0 (2026-12-10)
 
 ### Features

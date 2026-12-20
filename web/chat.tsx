@@ -4,11 +4,11 @@ import { createContext, type ComponentChildren, type VNode } from "preact";
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { Mermaid } from "mermaid";
 import { drawCharts } from "./charts";
-import { post, type AdvisorNote, type Ask, type AskField, type ChatEntry, type Img, type TodoPhase, type ToolCall } from "./api";
+import { post, type AdvisorNote, type Ask, type AskField, type ChatEntry, type Img, type PromptVia, type TodoPhase, type ToolCall } from "./api";
 import { clock, duration, langOf, parseAdvisorNote, prettyModel, tokensShort } from "./lib";
 import { askFormHtml, FORM_NAME_PREFIX, renderMarkdown } from "./markdown";
 import { highlightFences } from "./highlight";
-import { buzz, CopyButton, IMAGE_REF, PromptText, Thumbs, Todo, UserMsg, withImageChips } from "./parts";
+import { buzz, CopyButton, IMAGE_REF, PromptMark, PromptText, Thumbs, Todo, UserMsg, withImageChips } from "./parts";
 import { ChangedFiles } from "./changed-files";
 import {
   DEEPEN,
@@ -634,7 +634,7 @@ function workLabel(w: WorkSummary): string {
  * turn still on screen, its first line stays pinned at the top ("…" when more follow; the pointer
  * shows the whole prompt); a tap scrolls back to it.
  */
-function Turn({ prompt, text, full, rows, work }: { prompt: VNode; text: string; full: string; rows: TurnRow[]; work: WorkSummary }) {
+function Turn({ prompt, text, full, via, rows, work }: { prompt: VNode; text: string; full: string; via?: PromptVia; rows: TurnRow[]; work: WorkSummary }) {
   // Follows `running` (a finished turn folds) until the user taps the row.
   const [toggled, setToggled] = useState<boolean | null>(null);
   const open = toggled ?? work.running;
@@ -683,7 +683,7 @@ function Turn({ prompt, text, full, rows, work }: { prompt: VNode; text: string;
                 ?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" })
             }
           >
-            <span class="user-mark">›</span>
+            <PromptMark via={via} />
             <span class="turn-pin-text">{text}</span>
           </button>
         )}
@@ -836,7 +836,7 @@ export function Chat({
           end: done?.ts ?? null,
           shots: body.flatMap((b, i) => (rows[i].fold && b.role === "tools" ? b.images : [])),
         };
-        return <Turn key={e.id || `t${start}`} prompt={prompt(e, start)} text={firstLine(e.text) || "(image)"} full={e.text.trim()} rows={rows} work={work} />;
+        return <Turn key={e.id || `t${start}`} prompt={prompt(e, start)} text={firstLine(e.text) || "(image)"} full={e.text.trim()} via={e.via} rows={rows} work={work} />;
       })}
     </>
   );

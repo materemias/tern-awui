@@ -23,7 +23,11 @@ export type TodoPhase = { name: string; tasks: { content: string; status: string
 export type Img = { src: string };
 export const INLINE_IMAGE_CHARS = 256 * 1024;
 export type ChatEntry =
-  | { role: "user"; id: string; text: string; images: Img[]; ts: number }
+  /**
+   * `via`: a prompt omp writes as a `custom_message`: `btw`, a `/btw` steer (omp ≥ 19.8.2 shows it as
+   * `btw → main`); `skill`, a `/skill:` command, shown as typed; `guest`, a collab guest's prompt.
+   */
+  | { role: "user"; id: string; text: string; images: Img[]; via?: PromptVia; ts: number }
   /**
    * `block`: `<message timestamp>.<content index>`, as omp's stretch.ts names a text part; sent only
    * for text with `{{` (stretchtext markup), so the phone and the Tern pane share open stretches.
@@ -49,6 +53,31 @@ export type AskEntry = { role: "ask"; id: string; html: string; fields: AskField
 /** A note from omp's advisor model: `Key:`/`Evidence:`/`Impact:`/`Fix:` lines. */
 export type AdvisorNote = { advisor: string; severity: string; note: string };
 type InjectedRule = { name: string; text: string };
+
+export type PromptVia = "btw" | "skill" | "guest";
+/** omp's prompts written as `custom_message` rows, by `customType`; omp counts them as prompts only when attributed to the user. */
+const PROMPT_TYPES = new Map<string, PromptVia>([
+  ["btw-inject", "btw"],
+  ["skill-prompt", "skill"],
+  ["collab-prompt", "guest"],
+]);
+/** The list's cheap test for a line that may hold one, before parsing it. */
+const PROMPT_MARKS = [...PROMPT_TYPES.keys()].map((t) => `"customType":"${t}"`);
+
+function promptVia(row: Obj): PromptVia | undefined {
+  return row.type === "custom_message" && row.attribution === "user" ? PROMPT_TYPES.get(str(row.customType)) : undefined;
+}
+
+/** A row's message: an omp prompt row as the user message it stands for; undefined for rows that aren't messages. */
+function messageOf(row: Obj): Obj | undefined {
+  if (row.type === "message") return obj(row.message);
+  const via = promptVia(row);
+  if (!via) return undefined;
+  // A skill row's content is the whole skill; what the user typed is its name and arguments.
+  if (via !== "skill") return { role: "user", content: row.content };
+  const d = obj(row.details);
+  return { role: "user", content: `/skill:${str(d.name)}${str(d.args) ? ` ${str(d.args)}` : ""}` };
+}
 
 /** omp's non-interrupting rule reminder (ttsr-tool-reminder.md, ttsr-warning.md): tag line, preamble, blank line, rule body. */
 const RULE_REMINDER = /<system-reminder reason="rule_violation" rule="([^"]+)"[^>]*>\n[^\n]*\n\n([\s\S]*?)\n*<\/system-reminder>/g;
@@ -416,8 +445,9 @@ export function lastStop(lines: string[], leaf: string): ErrorStop | null | unde
     }
     const id = str(row.id);
     if (!id || (want && id !== want)) continue;
-    const msg = obj(row.message);
-    if (row.type === "message" && (msg.role === "assistant" || msg.role === "user" || msg.role === "toolResult")) {
+    // omp's prompt rows (a `/btw` steer, a skill, a guest's prompt) are prompts too: the turn they start is past the error.
+    const msg = messageOf(row);
+    if (msg && (msg.role === "assistant" || msg.role === "user" || msg.role === "toolResult")) {
       const error = str(msg.errorMessage);
       if (msg.role !== "assistant" || msg.stopReason !== "error" || !error) return null;
       return { id, ts: Date.parse(str(row.timestamp)) || num(msg.timestamp), provider: str(msg.provider), error };
@@ -537,8 +567,9 @@ export function parseChat(lines: string[], leaf: string, limit: number): { entri
     if (row.type === "session" && str(row.cwd)) cwd = str(row.cwd).replace(/\/+$/, "");
     const advisor = row.type === "custom_message" && row.customType === "advisor";
     const injection = row.type === "ttsr_injection";
-    if ((!advisor && !injection && row.type !== "message") || !active.has(str(row.id))) continue;
-    const msg = obj(row.message);
+    const message = messageOf(row);
+    if ((!advisor && !injection && !message) || !active.has(str(row.id))) continue;
+    const msg = message ?? {};
     const ts = Date.parse(str(row.timestamp)) || num(msg.timestamp);
     if (advisor) {
       const notes = arr(obj(row.details).notes)
@@ -569,10 +600,12 @@ export function parseChat(lines: string[], leaf: string, limit: number): { entri
     if (msg.role === "user") {
       const text = textOf(msg.content).trim();
       const images = imagesOf(msg.content);
-      if (text || images.length) entries.push({ role: "user", id: str(row.id), text, images, ts });
+      const via = promptVia(row);
+      if (text || images.length) entries.push({ role: "user", id: str(row.id), text, images, ...(via && { via }), ts });
+      // A steer mid-run keeps the run's changed files: the turn's end lists them all. Files only
+      // gather while a turn runs and its end clears them, so a prompt has nothing else to drop.
       turnStart = ts;
       promptAt = ts;
-      turnFiles.clear();
     } else if (msg.role === "assistant") {
       const u = obj(msg.usage);
       const usage = { input: num(u.input), cacheRead: num(u.cacheRead), cacheWrite: num(u.cacheWrite) };
@@ -687,14 +720,16 @@ export async function scanFacts(path: string, prev: Facts | undefined, tailBytes
     const lines = new TextDecoder().decode(bytes.subarray(0, end)).split("\n");
     if (start < facts.offset) lines.shift(); // discard the preceding byte or partial row
     for (const line of lines) {
-      if (!line.startsWith('{"type":"message"')) continue;
+      const steer = line.startsWith('{"type":"custom_message"') && PROMPT_MARKS.some((m) => line.includes(m));
+      if (!steer && !line.startsWith('{"type":"message"')) continue;
       let row: Obj;
       try {
         row = obj(JSON.parse(line));
       } catch {
         continue;
       }
-      const msg = obj(row.message);
+      const msg = messageOf(row);
+      if (!msg) continue;
       const ts = Date.parse(str(row.timestamp)) || num(msg.timestamp);
       facts.lastActivity = Math.max(facts.lastActivity, ts);
       if (msg.role !== "user") continue;

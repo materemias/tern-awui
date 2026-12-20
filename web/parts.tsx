@@ -1,7 +1,7 @@
 // Chat pieces with their own behavior: image thumbnails, todo lists, and prompts with actions.
 import type { ComponentChildren } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { post, type ChatEntry, type Img, type TodoPhase } from "./api";
+import { post, type ChatEntry, type Img, type PromptVia, type TodoPhase } from "./api";
 import { clock, todoSummary } from "./lib";
 
 /** A short buzz confirming a tap that reached the desktop (Android; iOS ignores it). */
@@ -440,10 +440,29 @@ export function withImageChips(text: string, images: Img[], show: (i: Img) => vo
   return out;
 }
 
+/** A prompt's lead: omp's `›`, or who sent it when it wasn't typed in the main session (`btw →`, `guest →`). */
+export function PromptMark({ via }: { via?: PromptVia }) {
+  if (via === "btw")
+    return (
+      <span class="user-mark via-mark" title="Sent from /btw">
+        btw →
+      </span>
+    );
+  if (via === "guest")
+    return (
+      <span class="user-mark via-mark" title="Sent by a collab guest">
+        guest →
+      </span>
+    );
+  return <span class="user-mark">›</span>;
+}
+
 /**
  * A prompt, with omp's per-prompt actions: time, Copy, and Rewind (back to before this prompt,
  * its text returning to the composer). They show on hover, or on a tap where there's no hover.
- * `rewind`: the session's omp can rewind (its extension registers the command).
+ * `rewind`: the session's omp can rewind (its extension registers the command). A prompt omp
+ * wrote as its own row (`via`: a `/btw` steer, a skill, a guest's) has no Rewind: omp returns
+ * only a typed prompt to the composer.
  */
 export function UserMsg({
   entry,
@@ -466,7 +485,7 @@ export function UserMsg({
   const showRef = useRef<((i: Img) => void) | null>(null);
   return (
     <div class={`msg user${open ? " acts-open" : ""}`} onClick={() => setOpen(!open)}>
-      <span class="user-mark">›</span>
+      <PromptMark via={entry.via} />
       <div class="user-body">
         <PromptText>{withImageChips(entry.text, entry.images, (i) => showRef.current?.(i))}</PromptText>
         {entry.images.length > 0 && <Thumbs images={entry.images} gallery={gallery} strip showRef={showRef} />}
@@ -474,7 +493,7 @@ export function UserMsg({
       <div class="user-acts" onClick={(ev) => ev.stopPropagation()}>
         <span class="muted">{clock(entry.ts)}</span>
         {entry.text && <CopyButton text={entry.text} />}
-        {entry.id && canRewind && (
+        {entry.id && canRewind && !entry.via && (
           <button type="button" onClick={rewind}>
             Rewind
           </button>

@@ -171,4 +171,13 @@ describe("UserMsg", () => {
     await act(() => render(<UserMsg entry={entry} block="5" rewind={false} />, root));
     expect(texts(".user-acts button")).toEqual(["Copy"]);
   });
+
+  test("a /btw steer leads with btw →, a guest's prompt with guest →; neither has Rewind", async () => {
+    await act(() => render(<UserMsg entry={{ ...entry, via: "btw" }} block="5" rewind />, root));
+    expect(root.querySelector(".user-mark")!.textContent).toBe("btw →");
+    expect(texts(".user-acts button")).toEqual(["Copy"]);
+    await act(() => render(<UserMsg entry={{ ...entry, via: "guest" }} block="5" rewind />, root));
+    expect(root.querySelector(".user-mark")!.textContent).toBe("guest →");
+    expect(texts(".user-acts button")).toEqual(["Copy"]);
+  });
 });

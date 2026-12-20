@@ -129,8 +129,10 @@ export type AskField =
   | { kind: "choice"; name: string; question: string; multi: boolean; select: boolean; other: boolean; options: { value: string; label: string; checked: boolean; disabled: boolean }[] };
 /** An `ask` call: one HTML form; `answer` one `question: answer` line per field once omp has it. */
 export type Ask = { role: "ask"; id: string; html: string; fields: AskField[]; question: string; answer: string | null; images?: Img[]; ts: number };
+/** Who sent a prompt omp wrote as its own row: a `/btw` steer (omp's `btw → main`), a `/skill:` command, a collab guest. */
+export type PromptVia = "btw" | "skill" | "guest";
 export type ChatEntry =
-  | { role: "user"; id: string; text: string; images: Img[]; ts: number }
+  | { role: "user"; id: string; text: string; images: Img[]; via?: PromptVia; ts: number }
   /** `block`: the stretchtext id of a reply holding `{{short|long}}` markup (see lib/transcript.ts). */
   | { role: "assistant"; text: string; block?: string; imageSources?: Record<string, string>; ts: number }
   | { role: "tools"; calls: ToolCall[]; images: Img[]; todo: TodoPhase[] | null; ts: number }

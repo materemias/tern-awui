@@ -242,6 +242,49 @@ describe("parseChat turns", () => {
     expect(roles(parseChat(t.lines(), "", 80).entries)).toEqual(["assistant"]);
   });
 
+  test("a /btw steer (omp ≥ 19.8.2) is a prompt marked btw: it starts a turn while idle, string or parts", () => {
+    const t = new Transcript();
+    t.user("fix the build", 1000);
+    t.say("Fixed.", 2000);
+    const steer = t.btw("also check the docs", 3000);
+    t.say("Docs fine.", 5000);
+    t.btw([text("and the changelog")], 6000);
+    const { entries } = parseChat(t.lines(), "", 80);
+    expect(roles(entries)).toEqual(["user", "assistant", "turn", "user", "assistant", "turn", "user"]);
+    expect(only(entries, "user").map((e) => e.via)).toEqual([undefined, "btw", "btw"]);
+    expect(only(entries, "user")[1]).toMatchObject({ id: steer, text: "also check the docs", ts: T0 + 3000 });
+    expect(only(entries, "turn")[1].ms).toBe(2000);
+  });
+
+  test("a btw-inject row not attributed to the user is no prompt, as omp counts it", () => {
+    const t = new Transcript();
+    t.user("go", 1000);
+    t.event({ type: "custom_message", customType: "btw-inject", content: "agent note", display: true, attribution: "agent" }, 2000);
+    expect(roles(parseChat(t.lines(), "", 80).entries)).toEqual(["user"]);
+  });
+
+  test("a skill command shows as typed, not the skill's text; a collab guest's prompt is marked guest", () => {
+    const t = new Transcript();
+    t.event({ type: "custom_message", customType: "skill-prompt", content: "[IMPORTANT: User invoked the \"audit\" skill…]\n\n# Audit", display: true, attribution: "user", details: { name: "audit", args: "lib/", path: "/s/audit/SKILL.md" } }, 1000);
+    t.say("Audited.", 2000);
+    t.event({ type: "custom_message", customType: "collab-prompt", content: "show alternatives", display: true, attribution: "user", details: { from: "guest" } }, 3000);
+    t.event({ type: "custom_message", customType: "skill-prompt", content: "# Polish", display: true, attribution: "user", details: { name: "polish", args: "" } }, 4000);
+    const users = only(parseChat(t.lines(), "", 80).entries, "user");
+    expect(users.map((e) => [e.text, e.via])).toEqual([["/skill:audit lib/", "skill"], ["show alternatives", "guest"], ["/skill:polish", "skill"]]);
+  });
+
+  test("a steer mid-run keeps the changed files made before it: the turn's end lists them all", () => {
+    const t = new Transcript("sess", "/tmp/proj");
+    t.user("change things", 0);
+    t.assistant([call("w1", "write", { path: "a.txt", content: "x" })], 10, { stop: "toolUse" });
+    t.result("w1", "write", 20, { details: { resolvedPath: "/tmp/proj/a.txt" } });
+    t.btw("also b", 30);
+    t.assistant([call("w2", "write", { path: "b.txt", content: "y" })], 40, { stop: "toolUse" });
+    t.result("w2", "write", 50, { details: { resolvedPath: "/tmp/proj/b.txt" } });
+    t.say("Done.", 60);
+    expect(only(parseChat(t.lines(), "", 80).entries, "turn")[0].files?.map((f) => f.path)).toEqual(["a.txt", "b.txt"]);
+  });
+
   test("blank text parts, non-message rows and broken lines are skipped", () => {
     const t = new Transcript();
     t.user("q", 0);
@@ -818,6 +861,16 @@ describe("scanFacts", () => {
     expect(facts.lastTurn).toBe(T0 + 5000);
   });
 
+  test("a /btw steer is the newest prompt and starts a turn", async () => {
+    const t = new Transcript();
+    t.user("first", 1000);
+    t.advisor([{ note: "Key: x" }], 1500);
+    t.btw("  steer\n from btw", 2000);
+    const facts = await scanFacts(file(t.text()), undefined);
+    expect(facts.lastPrompt).toBe("steer from btw");
+    expect(facts.lastTurn).toBe(T0 + 2000);
+  });
+
   test("custom rows (advisor, tool events) are not activity", async () => {
     const t = new Transcript();
     t.user("q", 1000);
@@ -983,6 +1036,14 @@ describe("lastStop", () => {
     expect(lastStop(t.lines(), prompt)).toBeNull();
     expect(lastStop(t.lines(), "-")).toBeNull();
     t.say("done", 4000);
+    expect(lastStop(t.lines(), "")).toBeNull();
+  });
+
+  test("none once a /btw steer follows", () => {
+    const t = new Transcript();
+    t.user("go", 1000);
+    t.assistant([], 2000, { stop: "error", error: LIMIT });
+    t.btw("try again", 3000);
     expect(lastStop(t.lines(), "")).toBeNull();
   });
 

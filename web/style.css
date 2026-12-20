@@ -170,6 +170,7 @@ section h2 { display: flex; align-items: center; gap: 8px; margin: 0; padding: 1
 /* omp's prompt band: full width, flat, led by an accent ›. */
 .msg.user { display: flex; gap: 8px; padding: 8px 12px 8px 10px; background: color-mix(in srgb, var(--accent) 8%, transparent); white-space: pre-wrap; }
 .user-mark { color: var(--accent); font-weight: 700; flex: none; }
+.via-mark { font-weight: 600; font-size: 12.5px; line-height: 1.6; }
 .user-text { min-width: 0; }
 /* Long prompts fold to six lines and fade out; the first tap shows the rest (PromptText in parts.tsx). */
 .user-text.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; overflow: hidden; }

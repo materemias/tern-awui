@@ -56,6 +56,11 @@ export class Transcript {
     return this.entry({ type: "custom_message", customType: "advisor", content: "<advisory/>", display: true, details: { notes } }, at);
   }
 
+  /** A `/btw` steer of the main session (omp ≥ 19.8.2): shown as `btw → main`. */
+  btw(content: string | Part[], at: number): string {
+    return this.entry({ type: "custom_message", customType: "btw-inject", content, display: true, attribution: "user" }, at);
+  }
+
   ttsr(rules: string[], at: number): string {
     return this.entry({ type: "ttsr_injection", injectedRules: rules }, at);
   }
