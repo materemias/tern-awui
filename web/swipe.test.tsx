@@ -1,6 +1,6 @@
-import { afterAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { sleep } from "./fakes";
+import { fakeClock, type FakeClock } from "./fakes";
 
 GlobalRegistrator.register({ url: "http://localhost/", width: 412, height: 800 });
 afterAll(() => GlobalRegistrator.unregister());
@@ -12,12 +12,15 @@ const { SwipeNav } = await import("./swipe");
 
 const buzzes: number[] = [];
 let root: HTMLElement;
+let clock: FakeClock;
 beforeEach(() => {
+  clock = fakeClock();
   buzzes.length = 0;
   Object.defineProperty(navigator, "vibrate", { configurable: true, value: (ms: number) => buzzes.push(ms) });
   root = document.createElement("div");
   document.body.append(root);
 });
+afterEach(() => clock.restore());
 
 const siblings = () => ({ items: ["a", "b", "c", "d", "e", "f"].map((s) => ({ href: `#/${s}`, label: s })), index: 0 });
 
@@ -47,7 +50,7 @@ test("a wheel opened by a sideways thumb swipe low on the screen stays still unt
 
   // One buzz as it opens; held there, nothing steps and nothing buzzes again.
   expect(buzzes).toEqual([20]);
-  await act(() => sleep(700));
+  await act(() => clock.advance(700));
   expect(buzzes).toEqual([20]);
   expect(root.querySelector(".swipe-count")?.textContent).toBe("1 / 6");
   expect(root.querySelector(".swipe-edge.down.on")).toBeNull();
@@ -57,7 +60,7 @@ test("a wheel opened by a sideways thumb swipe low on the screen stays still unt
   await touch("touchmove", 180, 770);
   expect(root.querySelector(".swipe-edge.down.on")).not.toBeNull();
   const before = buzzes.length;
-  await act(() => sleep(300));
+  await act(() => clock.advance(300));
   expect(buzzes.length).toBeGreaterThan(before);
   await touch("touchend", 0, 0);
 });

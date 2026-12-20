@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import type { Item } from "./api";
-import { FakeEventSource, item, live, Net, settle, sleep, state } from "./fakes";
+import { fakeClock, FakeEventSource, item, live, Net, settle, state } from "./fakes";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
 afterAll(() => GlobalRegistrator.unregister());
@@ -398,12 +398,14 @@ describe("Home", () => {
     await mount([]);
     await click(root.querySelector('[aria-label="New omp in a project"]'));
     await act(() => settle());
+    const clock = fakeClock();
+    restore.push(() => clock.restore());
     await input(".sheet-filter", "claude parser");
     // Until the server answers, the loaded rows filter, `claude` naming the tool as the server reads it: the omp row that mentions it stays out.
     expect(root.querySelector(".sheet-head")?.textContent).toContain("searching");
     expect(root.querySelectorAll(".closed-row").length).toBe(0);
     await act(async () => {
-      await sleep(350);
+      await clock.advance(350);
       await settle();
     });
     expect(net.calls.filter((c) => c.url.startsWith("/api/closed?q=")).map((c) => c.url)).toEqual(["/api/closed?q=claude%20parser"]);
@@ -547,6 +549,8 @@ describe("Home", () => {
   });
 
   test("on a phone, a session step opens a session; an optional step with nothing to show is skipped", async () => {
+    const clock = fakeClock();
+    restore.push(() => clock.restore());
     await mountGuide([item({ block: "5" }), item({ block: "7", status: "blocked" })], false);
     const next = () => click(root.querySelector(".guide-card .primary"));
     await next();
@@ -555,11 +559,11 @@ describe("Home", () => {
     expect(counter()).toBe("3/11");
     // No Waiting strip and no bell here (no Sterna, no push support): both pass on, uncounted.
     await next();
-    await act(() => sleep(OPTIONAL_WAIT_MS + 100));
+    await act(() => clock.advance(OPTIONAL_WAIT_MS + 100));
     expect(title()).toBe("Start or resume a session");
     expect(counter()).toBe("4/10");
     await next();
-    await act(() => sleep(OPTIONAL_WAIT_MS + 100));
+    await act(() => clock.advance(OPTIONAL_WAIT_MS + 100));
     expect(title()).toBe("Keep the list short");
     expect(counter()).toBe("5/9");
     // The composer is a session's: the guide opens the red row's session.

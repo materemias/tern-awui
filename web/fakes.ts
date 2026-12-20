@@ -11,6 +11,64 @@ export function sleep(ms: number): Promise<void> {
   return promise;
 }
 
+/**
+ * A virtual clock for the UI's own delays (holds, debounces, skips, growth animations): while it is
+ * installed, setTimeout, setInterval, requestAnimationFrame (60 Hz frames) and performance.now run on
+ * it, and `advance` moves it forward, firing what falls due in time order and settling microtasks
+ * after each callback. Install it before the timers it should own start; `restore` puts the real
+ * timers back and drops what is still pending.
+ */
+export type FakeClock = { advance(ms: number): Promise<void>; restore(): void };
+export function fakeClock(): FakeClock {
+  type Timer = { at: number; seq: number; fn: (now: number) => void; every?: number };
+  const g = globalThis as Record<string, unknown>;
+  const keys = ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "requestAnimationFrame", "cancelAnimationFrame"] as const;
+  const saved = keys.map((k) => [k, Object.getOwnPropertyDescriptor(g, k)] as const);
+  const savedNow = Object.getOwnPropertyDescriptor(performance, "now");
+  const timers = new Map<number, Timer>();
+  let now = performance.now();
+  let seq = 0;
+  // Far above the ids the real timers hand out, so neither clock clears the other's timer.
+  let ids = 1e9;
+  const add = (t: Omit<Timer, "seq">) => (timers.set(++ids, { ...t, seq: seq++ }), ids);
+  const clear = (id?: number) => void timers.delete(id ?? -1);
+  const fake: Record<(typeof keys)[number], unknown> = {
+    setTimeout: (fn: (...a: unknown[]) => void, ms = 0, ...args: unknown[]) => add({ at: now + Math.max(0, ms), fn: () => fn(...args) }),
+    setInterval: (fn: (...a: unknown[]) => void, ms = 0, ...args: unknown[]) => {
+      const every = Math.max(1, ms);
+      return add({ at: now + every, every, fn: () => fn(...args) });
+    },
+    requestAnimationFrame: (fn: (now: number) => void) => add({ at: (Math.floor(now / 16) + 1) * 16, fn }),
+    clearTimeout: clear,
+    clearInterval: clear,
+    cancelAnimationFrame: clear,
+  };
+  for (const k of keys) Object.defineProperty(g, k, { configurable: true, writable: true, value: fake[k] });
+  Object.defineProperty(performance, "now", { configurable: true, writable: true, value: () => now });
+  return {
+    async advance(ms: number) {
+      const end = now + ms;
+      for (;;) {
+        let next: [number, Timer] | undefined;
+        for (const e of timers) if (e[1].at <= end && (!next || e[1].at < next[1].at || (e[1].at === next[1].at && e[1].seq < next[1].seq))) next = e;
+        if (!next) break;
+        const [id, t] = next;
+        now = t.at;
+        if (t.every) Object.assign(t, { at: now + t.every, seq: seq++ });
+        else timers.delete(id);
+        t.fn(now);
+        await settle();
+      }
+      now = end;
+    },
+    restore() {
+      timers.clear();
+      for (const [k, d] of saved) d ? Object.defineProperty(g, k, d) : Reflect.deleteProperty(g, k);
+      if (savedNow) Object.defineProperty(performance, "now", savedNow);
+    },
+  };
+}
+
 /** The sources the mermaid fake was asked to draw, oldest first. */
 export const mermaidRenders: string[] = [];
 /**

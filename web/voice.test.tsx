@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import type { Voice } from "./api";
-import { settle } from "./fakes";
+import { fakeClock, settle } from "./fakes";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
 afterAll(() => GlobalRegistrator.unregister());
@@ -307,6 +307,8 @@ test("black screen: brushes and short taps leave it dark, a still hold brings th
   const bar = (state: "idle" | "on") => <VoiceBar voice={call({})} call={{ state, flowing: state === "on", muted: false, hungUp: null, toggleMute() {}, start: async () => {}, hangup() {} }} />;
   const pocket = () => root.querySelector(".pocket");
   const pointer = (type: string, x = 100, y = 100) => act(() => void pocket()!.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: x, clientY: y })));
+  const clock = fakeClock();
+  restore.push(() => clock.restore());
   await act(() => render(bar("on"), root));
   await act(() => root.querySelector<HTMLButtonElement>('[aria-label="Black screen (microphone stays on)"]')!.click());
   const swiped = mock(() => {});
@@ -318,10 +320,10 @@ test("black screen: brushes and short taps leave it dark, a still hold brings th
   await pointer("pointerup");
   await pointer("pointerdown");
   await pointer("pointermove", 140, 100);
-  await act(() => Bun.sleep(WAKE_HOLD_MS + 50));
+  await act(() => clock.advance(WAKE_HOLD_MS + 50));
   expect(pocket()).not.toBeNull();
   await pointer("pointerdown");
-  await act(() => Bun.sleep(WAKE_HOLD_MS + 50));
+  await act(() => clock.advance(WAKE_HOLD_MS + 50));
   expect(pocket()).toBeNull();
   // Dark again, then the call ends: the next call starts lit.
   await act(() => root.querySelector<HTMLButtonElement>('[aria-label="Black screen (microphone stays on)"]')!.click());

@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, mock, spyOn, test, type Mock } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import type { Ask, ChatEntry } from "./api";
-import { mermaidFake, mermaidRenders as rendered, Net, settle, sleep, specDom } from "./fakes";
+import { fakeClock, type FakeClock, mermaidFake, mermaidRenders as rendered, Net, settle, sleep, specDom } from "./fakes";
 import { parseAskForm } from "../lib/ask-form";
 import { answerSteps } from "../lib/input";
 
@@ -18,7 +18,7 @@ mock.module("mermaid", () => mermaidFake);
 // Dynamic on purpose: preact binds to the DOM globals present when it loads.
 const { render } = await import("preact");
 const { act } = await import("preact/test-utils");
-const { AnsweredContext, Chat, Markdown, StretchContext } = await import("./chat");
+const { AnsweredContext, ANSWER_TAKEN_MS, Chat, Markdown, StretchContext } = await import("./chat");
 type StretchSync = import("./chat").StretchSync;
 
 const net = new Net();
@@ -26,6 +26,8 @@ const buzzes: number[] = [];
 let root: HTMLElement;
 // The lightbox pops its history entry; a real back would land in a later test as a stray popstate.
 let back: Mock<History["back"]>;
+// The UI's own delays, on a virtual clock in the tests that install one.
+let clock: FakeClock | undefined;
 beforeEach(() => {
   root = document.createElement("div");
   document.body.append(root);
@@ -36,6 +38,8 @@ beforeEach(() => {
   back = spyOn(history, "back").mockImplementation(() => {});
 });
 afterEach(() => {
+  clock?.restore();
+  clock = undefined;
   render(null, root);
   root.remove();
   back.mockRestore();
@@ -732,23 +736,17 @@ describe("ask cards", () => {
   });
 
   test("an answer omp doesn't take within 10 s says so and unlocks the card to send again", async () => {
-    // Run the card's 10 s wait at once; shorter timers keep their delay.
-    const realTimeout = globalThis.setTimeout;
-    globalThis.setTimeout = ((fn: () => void, ms?: number) => realTimeout(fn, ms === 10_000 ? 0 : ms)) as typeof setTimeout;
-    try {
-      await show([ask(FULL)]);
-      await click(button("Send answer"));
-      expect(root.querySelector(".ask.sent")).not.toBeNull();
-      await act(() => sleep(20));
-      expect(root.querySelector(".ask .err")!.textContent).toStartWith("omp hasn't taken the answer.");
-      expect(root.querySelector(".ask.sent")).toBeNull();
-      expect(root.querySelector<HTMLFieldSetElement>(".ask-form")!.disabled).toBe(false);
-      await click(button("Send answer"));
-      expect(answers()).toHaveLength(2);
-      expect(root.querySelector(".ask .err")).toBeNull();
-    } finally {
-      globalThis.setTimeout = realTimeout;
-    }
+    clock = fakeClock();
+    await show([ask(FULL)]);
+    await click(button("Send answer"));
+    expect(root.querySelector(".ask.sent")).not.toBeNull();
+    await act(() => clock!.advance(ANSWER_TAKEN_MS));
+    expect(root.querySelector(".ask .err")!.textContent).toStartWith("omp hasn't taken the answer.");
+    expect(root.querySelector(".ask.sent")).toBeNull();
+    expect(root.querySelector<HTMLFieldSetElement>(".ask-form")!.disabled).toBe(false);
+    await click(button("Send answer"));
+    expect(answers()).toHaveLength(2);
+    expect(root.querySelector(".ask .err")).toBeNull();
   });
 
   test("answered asks show omp's answer lines; one followed by talk shows its question went unanswered", async () => {
@@ -778,8 +776,9 @@ describe("stretchtext replies", () => {
     await show([reply(TEXT)]);
     expect(prose()).toBe("A monad wraps values. Done.");
     expect(links()).toEqual(["wraps values"]);
+    clock = fakeClock();
     await click(root.querySelector("a[href^='#stretch/']"));
-    await act(() => sleep(400));
+    await act(() => clock!.advance(400));
     expect(prose()).toBe("A monad wraps values in a context «. Done.");
     expect(location.hash).toBe("#s/5");
     await click(root.querySelector("a[href='#stretch/close/0']"));
@@ -817,8 +816,9 @@ describe("stretchtext replies", () => {
     expect(set.mock.calls).toEqual([["1792161451904.1", "wraps values", true]]);
     expect(prose()).toBe("A monad wraps values. Done.");
     // Opened in the Tern pane: it grows in here too.
+    clock = fakeClock();
     await draw({ "1792161451904.1": ["wraps values"] });
-    await act(() => sleep(400));
+    await act(() => clock!.advance(400));
     expect(prose()).toBe("A monad wraps values in a context «. Done.");
     // `/stretch off`: every long form, no links.
     await draw({}, true);
