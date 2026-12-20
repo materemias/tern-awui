@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { mkdirSync, symlinkSync } from "node:fs";
 import { resolve } from "node:path";
 import { Extension, type Sandbox } from "../server-harness";
-import { CHROMIUM, DESKTOP, closeBrowser, openApp, startSandbox, texts, until, type App } from "./helpers";
+import { CHROMIUM, DESKTOP, closeBrowser, openApp, skipAhead, startSandbox, texts, until, type App } from "./helpers";
 
 const EXTENSION_SOURCE = resolve(import.meta.dir, "../../omp-extension/tern-mobile.ts");
 
@@ -46,6 +46,8 @@ describe.skipIf(!CHROMIUM)("session list", () => {
     // Idle: one line; omp's recap, marked earlier since turns followed it, waits in the peek.
     expect(await omp.locator(".row-sub").count()).toBe(0);
     await omp.hover();
+    // The peek opens after a 600 ms hover.
+    await skipAhead(app, 600);
     expect(await page.locator(".peek p").textContent()).toBe("Earlier: Earlier recap");
     await page.mouse.move(0, 0);
     await page.locator(".peek").waitFor({ state: "detached" });
