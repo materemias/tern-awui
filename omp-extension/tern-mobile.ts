@@ -360,7 +360,8 @@ export function callResult(outcome: string, detail: string): string {
 	return `Call ${outcome}: ${detail}. Do not retry right away; continue with what you can do, and leave a clear written summary.`;
 }
 
-export default function ternMobile(pi: Pi): void {
+/** `retryMs`: the reconnect delay, for tests; omp passes only `pi`. */
+export default function ternMobile(pi: Pi, { retryMs = RETRY_MS }: { retryMs?: number } = {}): void {
 	// Read when omp loads the extension (tests load it once and call this per scenario).
 	const PANE = process.env.TERN_PANE;
 	if (!PANE) return;
@@ -797,7 +798,7 @@ export default function ternMobile(pi: Pi): void {
 		try {
 			token = readFileSync(TOKEN_FILE, "utf8").trim();
 		} catch {
-			setTimeout(connect, RETRY_MS).unref?.();
+			setTimeout(connect, retryMs).unref?.();
 			return;
 		}
 		// Bun's WebSocket takes headers; the token keeps other local users off the bridge.
@@ -819,7 +820,7 @@ export default function ternMobile(pi: Pi): void {
 			void hangUp().catch(() => {});
 			void offerCall();
 			for (const c of [...calls.values()]) if (c.socket === socket) c.settle("failed", "lost the tern-awui server");
-			if (!shutdown) setTimeout(connect, RETRY_MS).unref?.();
+			if (!shutdown) setTimeout(connect, retryMs).unref?.();
 		};
 		socket.onerror = () => socket.close();
 	};

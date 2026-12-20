@@ -33,8 +33,8 @@ afterEach(() => {
 	}
 });
 function advance(ms: number) { now += ms; setSystemTime(now); }
-/** `configDir`: no file override; the token sits in `$TERN_AWUI_CONFIG/bridge-token`. `factory`: another copy of the extension. `call`: call.json's text beside the token. `activeTools`: omp's get/setActiveTools. */
-function fixture(options: { pane?: boolean; hasUI?: boolean; sub?: boolean; configDir?: boolean; factory?: typeof ternMobile; call?: string; activeTools?: boolean } = {}) {
+/** `configDir`: no file override; the token sits in `$TERN_AWUI_CONFIG/bridge-token`. `factory`: another copy of the extension. `call`: call.json's text beside the token. `activeTools`: omp's get/setActiveTools. `retryMs`: the reconnect delay. */
+function fixture(options: { pane?: boolean; hasUI?: boolean; sub?: boolean; configDir?: boolean; factory?: typeof ternMobile; call?: string; activeTools?: boolean; retryMs?: number } = {}) {
 	const bridge = bridgeFixture();
 	if (options.call !== undefined) writeFileSync(join(bridge.dir, "call.json"), options.call);
 	cleanup.push(() => bridge.close());
@@ -115,7 +115,7 @@ function fixture(options: { pane?: boolean; hasUI?: boolean; sub?: boolean; conf
 	});
 	// Event names determine handler argument types in omp; the recorder stores them uniformly.
 	const api = pi as unknown as Parameters<typeof ternMobile>[0];
-	(options.factory ?? ternMobile)(api);
+	(options.factory ?? ternMobile)(api, { retryMs: options.retryMs });
 	cleanup.push(() => handlers.get("session_shutdown")?.({}, ctx));
 	return {
 		bridge, state, ctx, pi, handlers, commands, provider, tools,
@@ -756,11 +756,11 @@ describe("omp extension bridge contract", () => {
 	});
 
 	test("reconnects after server closes and disables watching on the new socket", async () => {
-		const f = fixture(); await f.start();
+		const f = fixture({ retryMs: 20 }); await f.start();
 		f.bridge.send({ t: "watch", on: true }); await f.bridge.request({ t: "sync" });
-		// Exercise Bun's native close/reconnect ordering and production retry delay once.
+		// Exercise Bun's native close/reconnect ordering through a real retry timer.
 		f.bridge.connections[0].close();
-		expect((await f.bridge.inbox.next((m) => m.t === "state", 7000)).sessionId).toBe("session-123");
+		expect((await f.bridge.inbox.next((m) => m.t === "state")).sessionId).toBe("session-123");
 		expect(f.bridge.connections).toHaveLength(2);
 		expect(f.bridge.connections[1].data.token).toBe("test-bridge-secret");
 		jest.useFakeTimers();
@@ -768,7 +768,7 @@ describe("omp extension bridge contract", () => {
 		jest.advanceTimersByTime(201);
 		await f.bridge.request({ t: "sync" });
 		expect(f.bridge.inbox.messages).toEqual([]);
-	}, 10000);
+	});
 
 	test("rewind command trims entry id and disables summarization; empty args do not navigate", async () => {
 		const f = fixture(); await f.start();
