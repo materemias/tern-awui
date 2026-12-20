@@ -29,6 +29,8 @@ else:
 
 describe("with the CLI", () => {
   const s = new Sandbox();
+  // A view file change and the streams' recheck each wait out a batch: short ones keep the file quick.
+  s.timings = { stateBatchMs: 10, waitingBatchMs: 10 };
   const stateDir = `${s.home}/state/sterna`;
   const cli = `${s.home}/fake/sterna_waiting.py`;
   const sent: { payload: Record<string, unknown>; options: RequestOptions }[] = [];

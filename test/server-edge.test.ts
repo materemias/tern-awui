@@ -64,16 +64,19 @@ if [ "$1" = events ]; then
 fi
 exec "$TERN_FAKE_DIR/bin/tern-real" "$@"
 `);
+    // A 300 ms retry wait, so stopping in well under a third of it proves stop cancels the wait.
+    s.timings = { ternEventsRetryMs: 300 };
     try {
       await s.start();
       // Real subprocess exits drive the reconnect loop; wait for its second attempt.
-      await until(() => existsSync(`${s.home}/attempts`) && readFileSync(`${s.home}/attempts`, "utf8").trim().split("\n").length >= 2, "event follower retry", 4000);
+      await until(() => existsSync(`${s.home}/attempts`) && readFileSync(`${s.home}/attempts`, "utf8").trim().split("\n").length >= 2, "event follower retry");
       expect((await s.get("/api/state")).status).toBe(200);
       const stopping = Date.now();
       await s.stop();
-      expect(Date.now() - stopping).toBeLessThan(1500); // Don't wait out the two-second retry.
+      expect(Date.now() - stopping).toBeLessThan(100); // Don't wait out the retry.
     } finally {
       await s.stop();
+      s.timings = undefined;
       writeFileSync(command, original);
       rmSync(`${command}-real`);
     }
@@ -205,20 +208,21 @@ describe.skipIf(process.platform === "win32")("slow commands", () => {
   const s = new Sandbox();
   afterAll(() => s.close());
 
-  // Real time on purpose: the server kills the real command after its 5 s deadline.
+  // A real hanging command the server kills at its (shortened, 300 ms) deadline.
   test("a hanging TERN_AWUI_PROJECTS command neither blocks other requests nor the list for long", async () => {
     writeFileSync(`${s.home}/bin/projects`, `#!/bin/sh\ntouch "$TERN_FAKE_DIR/projects-started"\nsleep 30\n`, { mode: 0o755 });
+    s.timings = { projectsTimeoutMs: 300 };
     await s.start({ TERN_AWUI_PROJECTS: `${s.home}/bin/projects` });
     const started = Date.now();
     const projects = s.get("/api/projects").then((r) => r.json());
     await until(() => existsSync(`${s.home}/projects-started`), "projects command running");
     const asked = Date.now();
     expect((await s.get("/api/push/key")).status).toBe(200);
-    expect(Date.now() - asked).toBeLessThan(500);
+    expect(Date.now() - asked).toBeLessThan(100); // Well inside the command's deadline.
     expect(await projects).toEqual({ projects: [], home: s.home });
-    expect(Date.now() - started).toBeLessThan(7000);
+    expect(Date.now() - started).toBeLessThan(1000);
     await s.stop();
-  }, 10_000);
+  });
 });
 
 describe("update check", () => {
@@ -322,6 +326,7 @@ describe("web push", () => {
       if (statusCode) throw Object.assign(new Error("push service error"), { statusCode });
       return {};
     };
+    s.timings = { doneSettleMs: 300 };
     await s.start();
     for (const endpoint of ["https://push.test/ok", ...Object.keys(failures)])
       expect((await s.post("/api/push/subscribe", { endpoint, keys: { p256dh: "key", auth: "auth" } })).status).toBe(200);
@@ -361,15 +366,16 @@ describe("web push", () => {
       await until(async () => item(await s.state(), 1).status === "working", "working again");
       // This integration checks the platform's settle/cancel timer with real WebSocket traffic;
       // advancing a global fake clock would also advance the socket/stream polling deadlines.
+      // Settling takes 300 ms here (set in beforeAll): the follow-up arrives at a quarter of it.
       ext.report({ status: "idle", leaf });
-      await Bun.sleep(300);
+      await Bun.sleep(75);
       ext.report({ status: "working" });
-      await Bun.sleep(300);
+      await Bun.sleep(75);
       ext.report({ status: "idle" });
       const started = Date.now();
-      await until(() => sent.length === 2, "done pushes", 4500);
-      // Settling restarted at the second idle.
-      expect(Date.now() - started).toBeGreaterThan(2500);
+      await until(() => sent.length === 2, "done pushes");
+      // Settling restarted at the second idle: the first idle's timer would have fired 150 ms after it.
+      expect(Date.now() - started).toBeGreaterThan(225);
       expect(sent.map((p) => p.endpoint)).toEqual(["https://push.test/ok", "https://push.test/flaky"]);
       expect(sent[0].payload).toEqual({ title: "MOBILE: Build phone UI", body: "Finished · Done with build now", block: "1", badge: 1 });
       expect(sent).toHaveLength(2);
@@ -567,37 +573,47 @@ describe("endpoint and stream edges", () => {
   });
 
   test("silent bridges fail each command within the reply deadline, without submitting partial drafts", async () => {
-    const ext = new Extension(s, "1");
-    await ext.connect();
-    await until(async () => item(await s.state(), 1).status === "working", "bridge ready");
-    ext.silent = true;
-    s.clearCalls();
-    const commands: [string, Record<string, unknown>, string][] = [
-      ["submit", { text: "never acknowledged" }, "omp did not take the draft"],
-      ["submit", { text: "later", followUp: true }, "omp did not take the message"],
-      ["complete", { text: "/he" }, "omp did not answer"],
-      ["completion", { value: "/help" }, "omp did not apply it"],
-      ["models", {}, "omp did not answer"],
-      ["model", { spec: "test/fast" }, "omp did not answer"],
-      ["thinking", { level: "high" }, "omp did not answer"],
-      ["tier", { tier: "priority" }, "omp did not answer"],
-      ["abort", {}, "omp did not answer"],
-      ["btw", { text: "why?" }, "omp did not answer"],
-    ];
-    await Promise.all(commands.map(async ([action, body, error]) => {
-      const response = await s.action(1, action, body);
-      expect(response.status).toBe(502);
-      expect(await response.json()).toEqual({ error });
-    }));
-    expect(s.calls()).toEqual([]); // No Enter after an unacknowledged draft.
-    const timedOut = await ext.take("model");
-    ext.send({ t: "reply", seq: timedOut.seq, error: "late error" });
-    ext.silent = false;
-    expect(await (await s.action(1, "model", { spec: "test/recovered" })).json()).toEqual({ ok: true });
-    expect(obj(item(await s.state(), 1).live).model).toBe("test/recovered");
-    ext.ws.close();
-    await until(async () => item(await s.state(), 1).live === null, "bridge closed");
-  }, 5000);
+    // A 200 ms reply deadline for this test only; the next test proves a disconnect beats the default one.
+    await s.stop();
+    s.timings = { bridgeReplyMs: 200 };
+    await s.start();
+    try {
+      const ext = new Extension(s, "1");
+      await ext.connect();
+      await until(async () => item(await s.state(), 1).status === "working", "bridge ready");
+      ext.silent = true;
+      s.clearCalls();
+      const commands: [string, Record<string, unknown>, string][] = [
+        ["submit", { text: "never acknowledged" }, "omp did not take the draft"],
+        ["submit", { text: "later", followUp: true }, "omp did not take the message"],
+        ["complete", { text: "/he" }, "omp did not answer"],
+        ["completion", { value: "/help" }, "omp did not apply it"],
+        ["models", {}, "omp did not answer"],
+        ["model", { spec: "test/fast" }, "omp did not answer"],
+        ["thinking", { level: "high" }, "omp did not answer"],
+        ["tier", { tier: "priority" }, "omp did not answer"],
+        ["abort", {}, "omp did not answer"],
+        ["btw", { text: "why?" }, "omp did not answer"],
+      ];
+      await Promise.all(commands.map(async ([action, body, error]) => {
+        const response = await s.action(1, action, body);
+        expect(response.status).toBe(502);
+        expect(await response.json()).toEqual({ error });
+      }));
+      expect(s.calls()).toEqual([]); // No Enter after an unacknowledged draft.
+      const timedOut = await ext.take("model");
+      ext.send({ t: "reply", seq: timedOut.seq, error: "late error" });
+      ext.silent = false;
+      expect(await (await s.action(1, "model", { spec: "test/recovered" })).json()).toEqual({ ok: true });
+      expect(obj(item(await s.state(), 1).live).model).toBe("test/recovered");
+      ext.ws.close();
+      await until(async () => item(await s.state(), 1).live === null, "bridge closed");
+    } finally {
+      await s.stop();
+      s.timings = undefined;
+      await s.start();
+    }
+  });
 
   test("a bridge that disconnects fails its pending commands at once, not at the reply deadline", async () => {
     const ext = new Extension(s, "1");
@@ -704,6 +720,7 @@ test("bridge errors reach every command response and never submit a rejected dra
 
 test("a replacement bridge clears the previous live text, queue and run, and ignores its late side answers", async () => {
   const s = new Sandbox();
+  s.timings = { stateBatchMs: 10 }; // Streams recheck soon after each change.
   try {
     await s.start();
     const old = new Extension(s);
@@ -742,6 +759,7 @@ test("a replacement bridge clears the previous live text, queue and run, and ign
 
 test("closing the last pane clears its badge, but an invalid Tern list cannot clear unseen updates", async () => {
   const s = new Sandbox();
+  s.timings = { stateBatchMs: 10 }; // Streams recheck soon after each change.
   try {
     await s.start();
     const ext = new Extension(s);

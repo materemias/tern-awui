@@ -12,6 +12,8 @@ const REPO = resolve(import.meta.dir, "..");
 const EXTENSION_SOURCE = `${REPO}/omp-extension/tern-mobile.ts`;
 
 const s = new Sandbox();
+// A silent extension's error comes after bridgeReplyMs; a fake extension answers within a few milliseconds.
+s.timings = { answerStepMs: 5, bridgeReplyMs: 150, doneSettleMs: 30, parkPollMs: 5, stateBatchMs: 15, ternEventsRetryMs: 100 };
 let agent: Extension;
 beforeAll(() => s.start(), 6000);
 afterAll(() => s.close());
@@ -114,6 +116,7 @@ test("blob serving allows only known image types and hashes", async () => {
 
 test("assistant markdown local images resolve through authenticated blob URLs", async () => {
   const local = new Sandbox();
+  local.timings = s.timings;
   const path = `${local.home}/tern-awui-queue-after.png`;
   writeFileSync(path, PNG);
   local.leaf = local.transcript.say(`![Corrected queued message](${path})`, 5000);

@@ -7,6 +7,8 @@ import { Events, Sandbox, until } from "./server-harness";
 
 const s = new Sandbox();
 s.dist = `${s.home}/dist/`;
+// Each run waits on one change's batch: a short one keeps the 16 runs quick.
+s.timings = { stateBatchMs: 10 };
 const events = new Events();
 const config = `${s.home}/.config/tern-awui`;
 const installed = `${s.home}/.omp/agent/extensions/tern-mobile.ts`;

@@ -127,6 +127,10 @@ EOF
   sendFcm?: ServerOptions["sendFcm"];
   /** How long after a usage limit's reset an in-process server sends a scheduled continue; its own default when unset. */
   continueAfterMs?: number;
+  /** The clock an in-process server judges usage limits and scheduled continues by; the real one when unset. */
+  now?: ServerOptions["now"];
+  /** Shorter server waits for an in-process server; production's when unset. */
+  timings?: ServerOptions["timings"];
   /** The latest tern-awui release an in-process server learns of; without it, no update check runs. */
   latestRelease?: ServerOptions["latestRelease"];
   /** The in-process server, while it runs. */
@@ -140,7 +144,7 @@ EOF
 
   async start(extraEnv: Record<string, string> = {}) {
     if (this.subprocess || this.server !== DEFAULT_SERVER) return this.spawn(extraEnv);
-    this.handle = startServer({ env: this.env({ TERN_AWUI_PORT: "0", ...extraEnv }), home: this.home, dist: this.dist, sendNotification: this.sendNotification, sendFcm: this.sendFcm, continueAfterMs: this.continueAfterMs, latestRelease: this.latestRelease });
+    this.handle = startServer({ env: this.env({ TERN_AWUI_PORT: "0", ...extraEnv }), home: this.home, dist: this.dist, sendNotification: this.sendNotification, sendFcm: this.sendFcm, continueAfterMs: this.continueAfterMs, now: this.now, timings: this.timings, latestRelease: this.latestRelease });
     this.base = `http://127.0.0.1:${this.handle.port}`;
   }
 
@@ -180,8 +184,9 @@ EOF
     for (const stream of this.streams) stream.close();
     for (const socket of this.sockets) socket.close();
     await this.stop();
-    // A subprocess server's fake event follower terminates itself when its parent dies.
-    await Bun.sleep(75);
+    // A subprocess server's fake event follower terminates itself when its parent dies; an
+    // in-process server's `stop` kills its follower and awaits the exit.
+    if (this.subprocess || this.server !== DEFAULT_SERVER) await Bun.sleep(75);
     rmSync(this.home, { recursive: true, force: true });
   }
 }

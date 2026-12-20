@@ -10,7 +10,7 @@ import { newlyOnMe, parseView, waitingArgs, type OnMe, type Waiting, type Waitin
 type Env = Record<string, string | undefined>;
 
 /** Writes arriving within this window share one `list`. */
-const BATCH_MS = 150;
+export const WAITING_BATCH_MS = 150;
 /** A `list` that failed is retried this long after, unless the CLI writes its file sooner. */
 const RETRY_MS = 60_000;
 /**
@@ -72,6 +72,8 @@ export type WaitingOptions = {
   onMe(fresh: OnMe[]): void;
   /** How long after a failed `list` a check retries it; `RETRY_MS` by default. */
   retryMs?: number;
+  /** How long after the view file changes it is read, so a burst of writes shares one read; `WAITING_BATCH_MS` by default. */
+  batchMs?: number;
 };
 
 export class WaitingWatch {
@@ -155,7 +157,7 @@ export class WaitingWatch {
         this.batch = setTimeout(() => {
           this.batch = null;
           void this.refresh();
-        }, BATCH_MS);
+        }, this.options.batchMs ?? WAITING_BATCH_MS);
       });
       this.watcher.on("error", () => {});
     } catch {}

@@ -37,7 +37,7 @@ import { rowKeys, statePatch } from "./lib/state-patch";
 import { chatKeys, chatUpdate, type ChatKeys } from "./lib/chat-patch";
 import { plainText, vapidSubject } from "./lib/push";
 import { voiceContext } from "./lib/voice-context";
-import { WaitingWatch } from "./lib/waiting";
+import { WAITING_BATCH_MS, WaitingWatch } from "./lib/waiting";
 import { companions } from "./lib/companions";
 import { blockOf, rowId, WAITING_ACTIONS, type OnMe } from "./lib/waiting-view";
 import { writePrivateFile } from "./lib/private-file";
@@ -84,6 +84,10 @@ const MAX_SDP = 64 * 1024;
 const DONE_SETTLE_MS = 3000;
 /** `TERN_AWUI_PROJECTS` gets this long to print its folders. */
 const PROJECTS_TIMEOUT_MS = 5000;
+/** How often a park or unpark rechecks Tern's list for the moved pane, ten times. */
+const PARK_POLL_MS = 150;
+/** An answer's pause between its key steps, letting omp open the prompt or the next tab before more input. */
+const ANSWER_STEP_MS = 150;
 /** `sterna_waiting.py` takes its lock before it answers; a `tick` holds it only briefly. */
 const WAITING_TIMEOUT_MS = 10_000;
 /** Longest prompt or draft the API takes (characters). */
@@ -123,9 +127,16 @@ export type ServerOptions = {
   sendFcm?: FcmSend;
   /** How long after a usage limit resets a scheduled continue goes, so it doesn't race the provider's clock; a minute by default. */
   continueAfterMs?: number;
+  /** The time usage limits and scheduled continues are judged by; the real clock by default. */
+  now?: () => number;
+  /** Shorter waits for tests; production uses the defaults above. */
+  timings?: Partial<ServerTimings>;
   /** Asks for tern-awui's latest release; GitHub's by default, none with `TERN_AWUI_UPDATE_CHECK=off`. */
   latestRelease?: () => Promise<Release>;
 };
+
+/** The waits a test may shorten so it doesn't sit through production's. */
+export type ServerTimings = { answerStepMs: number; bridgeReplyMs: number; doneSettleMs: number; parkPollMs: number; projectsTimeoutMs: number; stateBatchMs: number; ternEventsRetryMs: number; waitingBatchMs: number };
 
 export type ServerHandle = {
   port: number;
@@ -138,6 +149,7 @@ export type ServerHandle = {
 export function startServer(options: ServerOptions = {}): ServerHandle {
   const env = options.env ?? process.env;
   const HOME = options.home ?? homedir();
+  const timings: ServerTimings = { answerStepMs: ANSWER_STEP_MS, bridgeReplyMs: BRIDGE_REPLY_MS, doneSettleMs: DONE_SETTLE_MS, parkPollMs: PARK_POLL_MS, projectsTimeoutMs: PROJECTS_TIMEOUT_MS, stateBatchMs: STATE_BATCH_MS, ternEventsRetryMs: TERN_EVENTS_RETRY_MS, waitingBatchMs: WAITING_BATCH_MS, ...options.timings };
   migrateConfigDir(HOME, env);
   const CONFIG_DIR = configDir(env, HOME);
 
@@ -379,7 +391,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
           if (bridges.get(pane)?.state.status !== "idle") return;
           markUnseen(pane, "done");
           void pushStatus(pane, "done", sessionId).catch((error) => console.error("push failed", error));
-        }, DONE_SETTLE_MS),
+        }, timings.doneSettleMs),
       );
   }
 
@@ -818,7 +830,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
   let modelsCache: { at: number; value: unknown[] } | null = null;
 
   /** Sends a command to an omp session; resolves with its reply, or null when it doesn't answer in `timeoutMs`. */
-  function bridgeRequest(b: Bridge, msg: Obj, timeoutMs = BRIDGE_REPLY_MS): Promise<Obj | null> {
+  function bridgeRequest(b: Bridge, msg: Obj, timeoutMs = timings.bridgeReplyMs): Promise<Obj | null> {
     const seq = ++bridgeSeq;
     const { promise, resolve } = Promise.withResolvers<Obj | null>();
     const timer = setTimeout(() => {
@@ -1375,7 +1387,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     stateTimer ??= setTimeout(() => {
       stateTimer = null;
       for (const fn of stateWatchers) fn();
-    }, STATE_BATCH_MS);
+    }, timings.stateBatchMs);
   }
   /** Tern's own blocks may have changed (opened, closed, moved, retitled): `tern ls` runs again too. */
   function invalidateTree() {
@@ -1394,6 +1406,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     run: (argv) => commandOutput(["python3", ...argv], WAITING_TIMEOUT_MS),
     changed: wakeStreams,
     onMe: (fresh) => void notifyWaiting(fresh).catch((error) => console.error("push failed", error)),
+    batchMs: timings.waitingBatchMs,
   });
 
   const updates = new UpdateCheck({ version: VERSION, latest: options.latestRelease ?? githubRelease, changed: invalidateState });
@@ -1434,7 +1447,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
       // The daemon restarting or tern updating; the safety recheck covers the gap.
       if (stopped) break;
       await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, TERN_EVENTS_RETRY_MS);
+        const timer = setTimeout(resolve, timings.ternEventsRetryMs);
         cancelRetry = () => {
           clearTimeout(timer);
           resolve();
@@ -1460,7 +1473,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
         if (mark === recapsSeen) return;
         recapsSeen = mark;
         invalidateState();
-      }, STATE_BATCH_MS);
+      }, timings.stateBatchMs);
     });
     historyWatcher.on("error", () => {});
   } catch {}
@@ -1524,7 +1537,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
         const tabs = arr(tree.sessions).filter((s) => !session || String(obj(s).id) === session);
         const there = park ? arr(tree.detached) : tabs.flatMap((s) => arr(obj(s).tabs).flatMap((t) => arr(obj(t).blocks)));
         if (there.some((b) => String(obj(b).id) === block)) return null;
-        await Bun.sleep(150);
+        await Bun.sleep(timings.parkPollMs);
       }
       return `Tern didn't ${verb} it`;
     } catch (err) {
@@ -1812,6 +1825,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
   // ---------- usage limits ----------
 
   const continueAfterMs = options.continueAfterMs ?? CONTINUE_AFTER_MS;
+  const clock = options.now ?? Date.now;
   const CONTINUES_FILE = join(CONFIG_DIR, "continues.json");
   /**
    * A continue a phone set for a pane: sent at `at` if its session still rests, idle, on error entry
@@ -1844,7 +1858,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     const timer = setTimeout(() => {
       appointmentTimers.delete(block);
       void dueContinue(block);
-    }, Math.min(Math.max((at ?? a.at) - Date.now(), 0), TIMER_MAX_MS));
+    }, Math.min(Math.max((at ?? a.at) - clock(), 0), TIMER_MAX_MS));
     appointmentTimers.set(block, timer);
   }
 
@@ -1915,7 +1929,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
   async function fireContinue(block: string) {
     const a = appointments.get(block);
     if (!a || stopped) return;
-    const now = Date.now();
+    const now = clock();
     if (a.at > now) return armContinue(block);
     if (now - a.at > CONTINUE_LATE_MS) return cancelContinue(block);
     const b = bridges.get(block);
@@ -1927,12 +1941,12 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     if (appointments.get(block) !== a || stopped) return;
     if (bridges.get(block) !== b || b.state.leaf !== leaf || b.state.sessionId !== a.sessionId || b.state.status !== "idle") return void again.add(block);
     if (rests === false) return cancelContinue(block);
-    if (rests === undefined) return armContinue(block, Date.now() + CONTINUE_RETRY_MS);
+    if (rests === undefined) return armContinue(block, clock() + CONTINUE_RETRY_MS);
     const error = await steer(block, CONTINUE_TEXT, a.id);
     if (appointments.get(block) !== a) return;
     if (!error) return cancelContinue(block);
     console.error(`continue in pane ${block} failed: ${error}`);
-    armContinue(block, Date.now() + CONTINUE_RETRY_MS);
+    armContinue(block, clock() + CONTINUE_RETRY_MS);
   }
 
   /** A pane with a continue reported a change: a due one goes now; one whose session moved on (a turn started on the desktop) is dropped. */
@@ -1940,7 +1954,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     const a = appointments.get(block);
     const b = bridges.get(block);
     if (!a || !b) return;
-    if (a.at <= Date.now()) return dueContinue(block);
+    if (a.at <= clock()) return dueContinue(block);
     const rests = await restsOn(b, a);
     // Only a session known to have moved on drops it: a transcript that doesn't tell keeps it.
     if (rests === false && appointments.get(block) === a && bridges.get(block) === b) cancelContinue(block);
@@ -1969,10 +1983,10 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
    */
   async function resetOf(stop: ErrorStop): Promise<number | null> {
     const said = resetFromMessage(stop.error, stop.ts);
-    if (said?.exact && said.at > Date.now()) return said.at;
-    const usage = stop.provider ? resetFromUsage(await ompUsage(stop.provider), stop.provider, Date.now()) : null;
+    if (said?.exact && said.at > clock()) return said.at;
+    const usage = stop.provider ? resetFromUsage(await ompUsage(stop.provider), stop.provider, clock()) : null;
     if (usage !== null) return usage;
-    return said && said.at > Date.now() ? said.at : null;
+    return said && said.at > clock() ? said.at : null;
   }
 
   /** The usage limit a pane's idle session stopped on, as its banner shows it; null when it stopped on none. */
@@ -2027,7 +2041,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     for (const step of steps) {
       const err = "keys" in step ? await sendKeys(block, step.keys) : await sendText(block, step.text);
       if (err) return err;
-      await Bun.sleep(150); // let omp open the prompt or the next tab before more input
+      await Bun.sleep(timings.answerStepMs);
     }
     appliedAnswers.set(block, { id: str(body.id), ...appliedAfter(ask, body, applied) });
     return null;
@@ -2419,7 +2433,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
       if (PROJECTS_SCRIPT) {
         const cmd = /\.py$/i.test(PROJECTS_SCRIPT) ? ["python3", PROJECTS_SCRIPT] : [PROJECTS_SCRIPT];
         // A missing, hanging or failed command lists nothing; the server keeps serving meanwhile.
-        const out = (await commandOutput(cmd, PROJECTS_TIMEOUT_MS)) ?? "";
+        const out = (await commandOutput(cmd, timings.projectsTimeoutMs)) ?? "";
         projects = out
           .split("\n")
           .map((l) => l.trim())

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { Events, Extension, Sandbox, until } from "./server-harness";
 import { T0 } from "./fixtures";
@@ -6,16 +6,28 @@ import { obj } from "../lib/json";
 import { CONTINUE_TEXT } from "../lib/usage-limit";
 
 // The server's own timers run on the real clock: it is a live Bun.serve with a bridge socket, which
-// fake timers would stall. Retry-after times stay short, and a dropped continue is checked by its
-// saved file emptying (dropping it also clears its timer), not by waiting out its time.
+// fake timers would stall. The time it judges limits and continues by is the test's own instead:
+// held still through each test, so a reset can't pass while the CPU is slow, and moved past a reset
+// on purpose. A continue's timer then checks again every STEP_MS of real time until it is due. A
+// dropped continue is checked by its saved file emptying (dropping it also clears its timer), not by
+// waiting out its time.
 const s = new Sandbox();
 // The continue goes right at the reset here, not a minute after it.
 s.continueAfterMs = 0;
+let held: number | null = null;
+s.now = () => held ?? Date.now();
 let extension = new Extension(s);
+const STEP_MS = 50;
 
+beforeEach(() => {
+  held = Date.now();
+});
+afterEach(() => {
+  held = null;
+});
 /** The session's turn stops now on Codex's limit, lifting `retryMs` later; the errored entry's id. */
 function stopOnLimit(retryMs: number): string {
-  const at = Date.now() - T0;
+  const at = s.now!() - T0;
   s.transcript.user("Keep going", at);
   const error = `Codex error event: Codex is at capacity, please try again later (code=turn_rate_limit_exceeded) retry-after-ms=${retryMs}`;
   const id = s.transcript.assistant([], at + 1, { stop: "error", error, provider: "openai-codex" });
@@ -39,7 +51,7 @@ beforeAll(async () => {
 afterAll(() => s.close());
 
 test("a continue set for the reset is sent once, then, and every phone sees it set", async () => {
-  const leaf = stopOnLimit(900);
+  const leaf = stopOnLimit(STEP_MS);
   extension.report({ leaf });
   const events = new Events();
   await events.open(s, "?block=1&view=chat");
@@ -51,6 +63,8 @@ test("a continue set for the reset is sent once, then, and every phone sees it s
   expect(r.at).toBe(limit.resetAt);
   expect(saved()).toEqual([{ block: "1", id: expect.any(String), sessionId: s.session, entry: leaf, at: r.at }]);
   expect(continues()).toBe(0);
+  // The reset comes: the continue's own timer sends it.
+  held = Number(r.at);
   await until(() => continues() === 1, "the continue", 3000);
   // Dropped once it went: no second send can follow.
   await until(() => saved().length === 0, "the continue dropped");
@@ -85,8 +99,8 @@ test("a continue is dropped once the session moved on without one: a turn run on
   extension.inbox = [];
   extension.report({ leaf: stopOnLimit(600) });
   await until(async () => (await s.action(1, "continue", { when: "reset" })).ok, "the continue set");
-  s.transcript.user("Something else", Date.now() - T0);
-  const leaf = s.transcript.say("Done", Date.now() - T0 + 1);
+  s.transcript.user("Something else", s.now!() - T0 + 2);
+  const leaf = s.transcript.say("Done", s.now!() - T0 + 3);
   writeFileSync(s.transcriptPath, s.transcript.text());
   extension.report({ leaf });
   await until(() => saved().length === 0, "the continue dropped");
@@ -96,10 +110,12 @@ test("a continue is dropped once the session moved on without one: a turn run on
 });
 
 test("a continue outlives a server restart, and goes once the session's omp reconnects", async () => {
-  extension.report({ leaf: stopOnLimit(1200) });
+  extension.report({ leaf: stopOnLimit(STEP_MS) });
   await until(async () => (await s.action(1, "continue", { when: "reset" })).ok, "the continue set");
   await s.stop();
   await s.start();
+  // Due while no omp is connected: it waits for omp's first report.
+  held = held! + 2 * STEP_MS;
   extension = new Extension(s);
   Object.assign(extension.snapshot, { status: "idle", leaf: s.transcript.last, protocol: 6 });
   await extension.connect();
@@ -109,13 +125,12 @@ test("a continue outlives a server restart, and goes once the session's omp reco
 test("cancel drops the continue; without a reset time only Continue now is offered", async () => {
   extension.inbox = [];
   s.clearCalls();
-  extension.report({ leaf: stopOnLimit(800) });
-  const lifts = Date.now() + 800;
+  extension.report({ leaf: stopOnLimit(STEP_MS) });
   await until(async () => (await s.action(1, "continue", { when: "reset" })).ok, "the continue set");
   expect((await s.action(1, "continue", { cancel: true })).ok).toBe(true);
   expect(saved()).toEqual([]);
   // Past the limit's time, omp's usage report (the fake omp has none) tells no other.
-  await until(() => Date.now() > lifts, "the reset passed", 3000);
+  held = held! + 2 * STEP_MS;
   expect(continues()).toBe(0);
   expect(obj(await (await s.action(1, "continue", { when: "reset" })).json())).toEqual({ error: "the reset time isn't known: continue now instead" });
   expect((await s.action(1, "continue", { when: "now", id: "now-1" })).ok).toBe(true);
