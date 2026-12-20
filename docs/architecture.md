@@ -249,7 +249,7 @@ bun run typecheck
 bun test test/e2e
 ```
 
-Tests shorten the server's production deadlines through `Sandbox.timings` (`ServerOptions.timings`), and web tests run the app's timers on `fakeClock()` from `web/fakes.ts`. The browser suites share one build per input hash in `/tmp/tern-awui-e2e-dist/`, so parallel workers build the app once.
+Tests shorten the server's production deadlines through `Sandbox.timings` (`ServerOptions.timings`), and web tests run the app's timers on `fakeClock()` from `web/fakes.ts`. The browser suites share one build per input hash in `~/.cache/tern-awui/e2e-dist/` (`$XDG_CACHE_HOME` if set), so parallel workers build the app once; a later run deletes builds of other inputs unused for a day.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs the typecheck, the full suite with the browser tests and the build on Linux, and the platform suites on macOS and Windows.
 

@@ -3,7 +3,7 @@
 import { afterAll, beforeAll, expect } from "bun:test";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium, type Browser, type BrowserContext, type Locator, type Page, type Request } from "playwright-core";
 import { Transcript, call } from "../fixtures";
@@ -51,11 +51,11 @@ async function build(final: string) {
   }
 }
 
-const CACHE = join(tmpdir(), "tern-awui-e2e-dist");
+const CACHE = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "tern-awui", "e2e-dist");
 const DAY = 86_400_000;
 let built: Promise<string> | undefined;
 /**
- * The app built by this checkout's build.ts into a temp folder shared by every test process (each
+ * The app built by this checkout's build.ts into a cache folder shared by every test process (each
  * e2e file is its own under --parallel) and run: keyed by a hash of the build's inputs, so a change
  * to web/ rebuilds. One process builds behind a lock folder while the others wait for its result.
  */
