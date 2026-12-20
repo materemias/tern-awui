@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.17.1 (2026-12-20)
+
 ### Fixes
 
 - Steers sent from omp's `/btw` show in the chat as `btw →` prompts.
