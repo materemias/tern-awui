@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Internal
+
+- `bun run test` runs the whole suite in parallel in about 3 seconds.
+
 ## 0.17.1 (2026-12-20)
 
 ### Fixes

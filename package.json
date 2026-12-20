@@ -10,7 +10,7 @@
     "install-service": "bun install.ts",
     "start": "bun server.ts",
     "dev": "bun build.ts && bun server.ts",
-    "test": "bun test",
+    "test": "bun test --parallel",
     "typecheck": "tsc -p ."
   },
   "dependencies": {

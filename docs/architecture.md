@@ -243,11 +243,13 @@ bun run build && TERN_AWUI_PORT=4381 bun server.ts
 ## Tests
 
 ```bash
-bun test
+bun run test            # bun test --parallel: one worker per core
 bun test --coverage
 bun run typecheck
 bun test test/e2e
 ```
+
+Tests shorten the server's production deadlines through `Sandbox.timings` (`ServerOptions.timings`), and web tests run the app's timers on `fakeClock()` from `web/fakes.ts`. The browser suites share one build per input hash in `/tmp/tern-awui-e2e-dist/`, so parallel workers build the app once.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs the typecheck, the full suite with the browser tests and the build on Linux, and the platform suites on macOS and Windows.
 
