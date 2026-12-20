@@ -282,9 +282,10 @@ describe("Markdown", () => {
 
   test("mermaid fences become diagrams; one that fails keeps its source and leaves no scratch node", async () => {
     const text = "```mermaid\nsequenceDiagram\nAlice->>Bob: hi\n```\n\n```mermaid\nbad graph\n```";
+    // Drawn once no placeholder is left; the first draw also loads the library, slow on CI runners.
     const draw = async () => {
       await act(() => render(<Markdown class="md" text={text} />, root));
-      await act(() => sleep(30));
+      for (let waited = 0; root.querySelector(".mermaid-src") && waited < 2000; waited += 10) await act(() => sleep(10));
     };
     await draw();
     expect(rendered).toEqual(["sequenceDiagram\nAlice->>Bob: hi", "bad graph"]);
