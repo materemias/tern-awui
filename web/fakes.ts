@@ -11,6 +11,29 @@ export function sleep(ms: number): Promise<void> {
   return promise;
 }
 
+/** The sources the mermaid fake was asked to draw, oldest first. */
+export const mermaidRenders: string[] = [];
+/**
+ * mermaid (~1 MB) as one fake for every test file: Bun keeps `web/chat.tsx` and its loaded mermaid
+ * across the files of a run, so a fake per file would leave later files drawing with the first's.
+ * `bad graph` fails, leaving the scratch node a real failed render leaves behind.
+ */
+export const mermaidFake = {
+  default: {
+    initialize: () => {},
+    render: async (id: string, src: string) => {
+      mermaidRenders.push(src);
+      if (src === "bad graph") {
+        const scratch = document.createElement("div");
+        scratch.id = `d${id}`;
+        document.body.append(scratch);
+        throw new Error("parse error");
+      }
+      return { svg: `<svg data-diagram="${id}"><path d="M0 0L10 10"/></svg>` };
+    },
+  },
+};
+
 function following(n: Node, root: Node): Node | null {
   if (n.firstChild) return n.firstChild;
   for (let c: Node | null = n; c && c !== root; c = c.parentNode) if (c.nextSibling) return c.nextSibling;

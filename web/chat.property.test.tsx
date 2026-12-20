@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "b
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import fc from "fast-check";
 import type { Ask, ChatEntry } from "./api";
-import { Net, settle, specDom } from "./fakes";
+import { mermaidFake, Net, settle, specDom } from "./fakes";
 import { parseAskForm } from "../lib/ask-form";
 
 GlobalRegistrator.register({ url: "http://localhost/" });
@@ -12,12 +12,7 @@ afterAll(async () => {
   await GlobalRegistrator.unregister();
 });
 // The external drawing library is a deterministic renderer; Markdown's cache and DOM updates are real.
-mock.module("mermaid", () => ({
-  default: {
-    initialize: () => {},
-    render: async (id: string) => ({ svg: `<svg data-diagram="${id}"><path d="M0 0L10 10"/></svg>` }),
-  },
-}));
+mock.module("mermaid", () => mermaidFake);
 // Dynamic on purpose: preact binds to the DOM globals present when it loads.
 const { render } = await import("preact");
 const { act } = await import("preact/test-utils");

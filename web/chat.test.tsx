@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, mock, spyOn, test, type Mock } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import type { Ask, ChatEntry } from "./api";
-import { Net, settle, sleep, specDom } from "./fakes";
+import { mermaidFake, mermaidRenders as rendered, Net, settle, sleep, specDom } from "./fakes";
 import { parseAskForm } from "../lib/ask-form";
 import { answerSteps } from "../lib/input";
 
@@ -13,24 +13,7 @@ afterAll(async () => {
   await GlobalRegistrator.unregister();
 });
 
-// mermaid (~1 MB) stands in as a renderer that fails on sources containing "bad", leaving the
-// scratch node a real failed render leaves behind.
-const rendered: string[] = [];
-mock.module("mermaid", () => ({
-  default: {
-    initialize: () => {},
-    render: async (id: string, src: string) => {
-      rendered.push(src);
-      if (src.includes("bad")) {
-        const scratch = document.createElement("div");
-        scratch.id = `d${id}`;
-        document.body.append(scratch);
-        throw new Error("parse error");
-      }
-      return { svg: `<svg data-diagram="${id}"></svg>` };
-    },
-  },
-}));
+mock.module("mermaid", () => mermaidFake);
 
 // Dynamic on purpose: preact binds to the DOM globals present when it loads.
 const { render } = await import("preact");
@@ -282,6 +265,8 @@ describe("Markdown", () => {
 
   test("mermaid fences become diagrams; one that fails keeps its source and leaves no scratch node", async () => {
     const text = "```mermaid\nsequenceDiagram\nAlice->>Bob: hi\n```\n\n```mermaid\nbad graph\n```";
+    // Other test files draw with the same fake.
+    rendered.length = 0;
     // Drawn once no placeholder is left; the first draw also loads the library, slow on CI runners.
     const draw = async () => {
       await act(() => render(<Markdown class="md" text={text} />, root));
