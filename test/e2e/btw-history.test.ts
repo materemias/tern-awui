@@ -1,7 +1,7 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { Extension, type Sandbox } from "../server-harness";
-import { CHROMIUM, Prepared, bodies, buildApp, closeBrowser, launch, openApp, skipAhead, startSandbox, texts, until, type App } from "./helpers";
+import { Extension } from "../server-harness";
+import { CHROMIUM, bodies, openApp, sessionTests, skipAhead, startSandbox, texts, until, type App, type SessionPhone } from "./helpers";
 
 const saved = {
   id: "saved", leafId: null, question: "Why this **design**?", answer: "## Saved answer\n\nKeep **native history**.\n\n- Read only",
@@ -10,10 +10,7 @@ const saved = {
 };
 
 describe.skipIf(!CHROMIUM)("native btw history on the phone", () => {
-  type Phone = {
-    s: Sandbox;
-    agent: Extension;
-    app: App;
+  type Phone = SessionPhone & {
     /** The session's native btw history. */
     folder: string;
     /** Every history fetch the page made. */
@@ -53,23 +50,10 @@ describe.skipIf(!CHROMIUM)("native btw history on the phone", () => {
       throw error;
     }
   }
-  const phones = new Prepared(make, async ({ s, app }) => {
-    await app.context.close();
-    await s.close();
-  });
   /** Runs `body` on its own phone, from a clean bridge inbox and call log; the page must throw nothing. */
-  function phone(body: (f: Phone) => Promise<void>) {
-    return phones.test(async (f) => {
-      f.agent.inbox = [];
-      f.s.clearCalls();
-      await body(f);
-      expect(f.app.errors).toEqual([]);
-    });
-  }
-  beforeAll(() => Promise.all([buildApp(), launch()]), 20_000);
-  afterAll(async () => {
-    await phones.drain();
-    await closeBrowser();
+  const phone = sessionTests(make, (f) => {
+    f.agent.inbox = [];
+    f.s.clearCalls();
   });
 
   test("bare /btw reads native history without submitting or calling a model, then clears one draft", phone(async ({ s, agent, app, folder, gets, open }) => {

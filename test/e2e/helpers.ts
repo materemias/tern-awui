@@ -35,8 +35,11 @@ function inputsHash(): string {
   return hash.digest("hex").slice(0, 16);
 }
 
-/** Builds into `<CACHE>/<hash>/dist`, which appears whole by one rename. */
-async function build(final: string) {
+/**
+ * Builds `key`'s inputs into `<CACHE>/<key>/dist`, which appears whole by one rename. False: an input
+ * changed during the build, which then bundled files that `key` does not name, so nothing is published.
+ */
+async function build(key: string, final: string): Promise<boolean> {
   const root = mkdtempSync(join(CACHE, "build-"));
   try {
     // build.ts writes next to itself: give it a checkout whose dist/ is this temp folder.
@@ -44,8 +47,15 @@ async function build(final: string) {
     for (const f of ["web", "assets", "node_modules", "tsconfig.json", "package.json"]) symlinkSync(join(REPO, f), join(root, f));
     const proc = Bun.spawn([process.execPath, join(root, "build.ts")], { stdout: "ignore", stderr: "pipe" });
     if ((await proc.exited) !== 0) throw new Error(`build failed: ${await new Response(proc.stderr).text()}`);
+    if (inputsHash() !== key) return false;
     mkdirSync(resolve(final, ".."), { recursive: true });
-    renameSync(join(root, "dist"), final);
+    try {
+      renameSync(join(root, "dist"), final);
+    } catch (error) {
+      // A builder that took a dead owner's lock may have published the same inputs first.
+      if (!existsSync(final)) throw error;
+    }
+    return true;
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -53,6 +63,69 @@ async function build(final: string) {
 
 const CACHE = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "tern-awui", "e2e-dist");
 const DAY = 86_400_000;
+
+const code = (error: unknown) => (error as NodeJS.ErrnoException).code;
+
+/** Whether the process whose pid `lock` holds still runs; a missing lock has none. */
+function ownerAlive(lock: string): boolean {
+  let pid: number;
+  try {
+    pid = Number(readFileSync(join(lock, "pid"), "utf8"));
+  } catch (error) {
+    if (code(error) === "ENOENT") return false;
+    throw error;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return code(error) !== "ESRCH";
+  }
+}
+
+/**
+ * Takes `lock`, a folder that appears by one rename already holding its owner's pid; a lock whose
+ * owner died (a builder killed mid-build) moves aside first. Two takers racing over a dead owner's
+ * lock can both win: they then build the same inputs, and the second rename into place yields.
+ */
+function takeLock(lock: string): boolean {
+  if (ownerAlive(lock)) return false;
+  const mine = mkdtempSync(join(CACHE, "lock-"));
+  writeFileSync(join(mine, "pid"), String(process.pid));
+  try {
+    renameSync(lock, `${mine}.dead`);
+    rmSync(`${mine}.dead`, { recursive: true, force: true });
+  } catch (error) {
+    if (code(error) !== "ENOENT") throw error;
+  }
+  try {
+    renameSync(mine, lock);
+    return true;
+  } catch (error) {
+    rmSync(mine, { recursive: true, force: true });
+    if (code(error) === "EEXIST" || code(error) === "ENOTEMPTY") return false;
+    throw error;
+  }
+}
+
+/** Waits for `key`'s build, making it behind its lock when no live process is; false: the inputs changed meanwhile. */
+async function settle(key: string, final: string, end: number): Promise<boolean> {
+  const lock = join(CACHE, `${key}.lock`);
+  while (!existsSync(final)) {
+    if (Date.now() > end) throw new Error(`timed out waiting for the e2e build behind ${lock}`);
+    if (!takeLock(lock)) {
+      await Bun.sleep(20);
+      continue;
+    }
+    try {
+      if (!existsSync(final) && !(await build(key, final))) return false;
+    } finally {
+      rmSync(lock, { recursive: true, force: true });
+    }
+  }
+  return true;
+}
+
 let built: Promise<string> | undefined;
 /**
  * The app built by this checkout's build.ts into a cache folder shared by every test process (each
@@ -62,26 +135,10 @@ let built: Promise<string> | undefined;
 export function buildApp(): Promise<string> {
   built ??= (async () => {
     mkdirSync(CACHE, { recursive: true });
-    const key = inputsHash();
-    const final = join(CACHE, key, "dist");
-    const lock = join(CACHE, `${key}.lock`);
     const end = Date.now() + 180_000;
-    while (!existsSync(final)) {
-      if (Date.now() > end) throw new Error(`timed out waiting for the e2e build behind ${lock}`);
-      try {
-        mkdirSync(lock);
-      } catch {
-        // A builder killed mid-build leaves its lock: one older than any build is abandoned.
-        try { if (Date.now() - statSync(lock).mtimeMs > 120_000) rmSync(lock, { recursive: true, force: true }); } catch {}
-        await Bun.sleep(20);
-        continue;
-      }
-      try {
-        if (!existsSync(final)) await build(final);
-      } finally {
-        rmSync(lock, { recursive: true, force: true });
-      }
-    }
+    let key: string;
+    do key = inputsHash();
+    while (!(await settle(key, join(CACHE, key, "dist"), end)));
     // Builds of other inputs, and leftovers of killed builders, unused for a day go; this one counts as used now.
     const now = new Date();
     utimesSync(join(CACHE, key), now, now);
@@ -89,7 +146,7 @@ export function buildApp(): Promise<string> {
       if (entry === key) continue;
       try { if (now.getTime() - statSync(join(CACHE, entry)).mtimeMs > DAY) rmSync(join(CACHE, entry), { recursive: true, force: true }); } catch {}
     }
-    return final;
+    return join(CACHE, key, "dist");
   })();
   return built;
 }
@@ -114,7 +171,8 @@ export const DESKTOP = { width: 1400, height: 900 };
  */
 export async function startSandbox(setup?: (s: Sandbox) => void): Promise<Sandbox> {
   const s = new Sandbox();
-  if (CHROMIUM) void launch();
+  // Awaited later by whoever needs the browser; until then a failed launch must not count as unhandled.
+  if (CHROMIUM) launch().catch(() => {});
   s.dist = await buildApp();
   s.timings = { stateBatchMs: 10, answerStepMs: 10, parkPollMs: 10 };
   setup?.(s);
@@ -152,6 +210,12 @@ export class Prepared<F> {
     // Awaited by the next test; until then a failure must not count as unhandled.
     this.next?.catch(() => {});
     return f;
+  }
+
+  /** Makes the first test's fixture, for a beforeAll whose budget covers a cold build and start. */
+  async prefetch() {
+    this.next ??= this.make();
+    await this.next;
   }
 
   /** Closes the fixture made for a next test that did not run (a `-t` filter skipped it). */
@@ -213,9 +277,9 @@ export function bodies(app: App, path: string): unknown[] {
 }
 
 /**
- * Jumps the page's clock `ms` ahead, firing the timers that fall due, rather than sitting through
- * a delay the app keeps (a hover's, the composer's quiet window before it adopts a desktop draft).
- * Only the wait shortens: what was going to happen within `ms` happens, in its order.
+ * Jumps the page's clock `ms` ahead, rather than sitting through a delay the app keeps (a hover's,
+ * the composer's quiet window before it adopts a desktop draft). Like a laptop waking from sleep:
+ * each timer due within `ms` fires at most once, and a timer one of them sets lands after the jump.
  */
 export function skipAhead(app: App, ms: number): Promise<void> {
   return app.page.clock.fastForward(ms);
@@ -277,20 +341,24 @@ async function openSession(): Promise<SessionPhone> {
 }
 
 /**
- * For a describe block of phone-session tests (the session-*.test.ts files): registers its hooks and
- * returns what each test wraps its body in, which runs it on its own SessionPhone; the page must throw nothing.
+ * For a describe block of phone-session tests: registers its hooks and returns what each test wraps
+ * its body in, which runs it on its own fixture from `make` (by default the session above) after
+ * `reset`; the page must throw nothing.
  */
-export function sessionTests(): (body: (f: SessionPhone) => Promise<void>) => () => Promise<void> {
-  const phones = new Prepared(openSession, async ({ s, app }) => {
+export function sessionTests(): (body: (f: SessionPhone) => Promise<void>) => () => Promise<void>;
+export function sessionTests<F extends SessionPhone>(make: () => Promise<F>, reset: (f: F) => void): (body: (f: F) => Promise<void>) => () => Promise<void>;
+export function sessionTests(make: () => Promise<SessionPhone> = openSession, reset?: (f: SessionPhone) => void) {
+  const phones = new Prepared(make, async ({ s, app }) => {
     await app.context.close();
     await s.close();
   });
-  beforeAll(() => Promise.all([buildApp(), launch()]), 20_000);
+  beforeAll(() => Promise.all([launch(), phones.prefetch()]), 20_000);
   afterAll(async () => {
     await phones.drain();
     await closeBrowser();
   });
-  return (body) => phones.test(async (f) => {
+  return (body: (f: SessionPhone) => Promise<void>) => phones.test(async (f) => {
+    reset?.(f);
     await body(f);
     expect(f.app.errors).toEqual([]);
   });

@@ -18,7 +18,7 @@ mock.module("mermaid", () => mermaidFake);
 // Dynamic on purpose: preact binds to the DOM globals present when it loads.
 const { render } = await import("preact");
 const { act } = await import("preact/test-utils");
-const { AnsweredContext, ANSWER_TAKEN_MS, Chat, Markdown, StretchContext } = await import("./chat");
+const { AnsweredContext, Chat, Markdown, StretchContext } = await import("./chat");
 type StretchSync = import("./chat").StretchSync;
 
 const net = new Net();
@@ -740,7 +740,9 @@ describe("ask cards", () => {
     await show([ask(FULL)]);
     await click(button("Send answer"));
     expect(root.querySelector(".ask.sent")).not.toBeNull();
-    await act(() => clock!.advance(ANSWER_TAKEN_MS));
+    await act(() => clock!.advance(9_999));
+    expect(root.querySelector(".ask.sent")).not.toBeNull();
+    await act(() => clock!.advance(1));
     expect(root.querySelector(".ask .err")!.textContent).toStartWith("omp hasn't taken the answer.");
     expect(root.querySelector(".ask.sent")).toBeNull();
     expect(root.querySelector<HTMLFieldSetElement>(".ask-form")!.disabled).toBe(false);

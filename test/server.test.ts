@@ -12,8 +12,8 @@ const REPO = resolve(import.meta.dir, "..");
 const EXTENSION_SOURCE = `${REPO}/omp-extension/tern-mobile.ts`;
 
 const s = new Sandbox();
-// A silent extension's error comes after bridgeReplyMs; a fake extension answers within a few milliseconds.
-s.timings = { answerStepMs: 5, bridgeReplyMs: 150, doneSettleMs: 30, parkPollMs: 5, stateBatchMs: 15, ternEventsRetryMs: 100 };
+// A fake extension answers within a few milliseconds; the reply deadline stays production's here, a short one only for "a silent omp".
+s.timings = { answerStepMs: 5, doneSettleMs: 30, parkPollMs: 5, stateBatchMs: 15, ternEventsRetryMs: 100 };
 let agent: Extension;
 beforeAll(() => s.start(), 6000);
 afterAll(() => s.close());
@@ -388,45 +388,6 @@ test("submit/draft and image/follow-up submissions use the bridge protocol", asy
   expect(s.calls()).toEqual([]);
 });
 
-test("an image or follow-up send carries the phone's id; a resend while it runs waits for it instead of sending again", async () => {
-  agent.inbox = [];
-  for (const id of [7, null, "", "x".repeat(65), "has space", "a/b"])
-    expect((await s.action(1, "submit", { text: "later", followUp: true, id })).status).toBe(400);
-  expect(agent.inbox.filter((m) => m.t === "send")).toEqual([]);
-  const id = crypto.randomUUID();
-  agent.silent = true;
-  const replies = await Promise.all([1, 2].map(() => s.action(1, "submit", { text: "later", followUp: true, id })));
-  agent.silent = false;
-  for (const r of replies) expect(await r.json()).toEqual({ error: "omp did not take the message" });
-  expect(agent.inbox.filter((m) => m.t === "send")).toMatchObject([{ text: "later", followUp: true, id }]);
-  // Once it has settled, a resend goes out again: omp, not the server, knows whether it took that id.
-  agent.inbox = [];
-  expect((await s.action(1, "submit", { text: "later", followUp: true, id })).status).toBe(200);
-  expect(await agent.take("send")).toMatchObject({ id });
-}, 4000);
-
-test("a plain send with the phone's id runs once: a resend waits for it, and after success does nothing; a failure is retried", async () => {
-  agent.inbox = [];
-  s.clearCalls();
-  const id = crypto.randomUUID();
-  agent.silent = true;
-  const replies = await Promise.all([1, 2].map(() => s.action(1, "submit", { text: "only once", id })));
-  agent.silent = false;
-  for (const r of replies) expect(await r.json()).toEqual({ error: "omp did not take the draft" });
-  expect(agent.inbox.filter((m) => m.t === "set")).toHaveLength(1);
-  expect(s.calls()).toEqual([]);
-  // The failure isn't remembered: the retry types it.
-  agent.inbox = [];
-  expect((await s.action(1, "submit", { text: "only once", id })).status).toBe(200);
-  expect((await agent.take("set")).text).toBe("only once");
-  expect(s.calls()).toEqual([["send", "1", "keys", "Enter"]]);
-  // Its reply was lost and the phone sends again: nothing is typed twice.
-  agent.inbox = [];
-  expect(await (await s.action(1, "submit", { text: "only once", id })).json()).toEqual({ ok: true });
-  expect(agent.inbox).toEqual([]);
-  expect(s.calls()).toEqual([["send", "1", "keys", "Enter"]]);
-}, 4000);
-
 test("model catalog and model/thinking/tier commands correlate sequenced bridge replies", async () => {
   const models = await s.action(1, "models");
   expect(await models.json()).toEqual({ models: [{ p: "test", id: "fast", name: "Fast", ctx: 200000, r: false, in: 0, out: 0, img: false }] });
@@ -582,14 +543,6 @@ test("answer keys follow the open ask; rewind validates the entry and requires i
   expect(s.calls()).toEqual([["send", "1", "keys", "Enter"]]);
   expect(item(await s.state(), 1).since).toBe(T0 + 5000);
 });
-
-test("a non-answering extension yields a bounded error instead of hanging HTTP", async () => {
-  agent.silent = true;
-  const r = await s.action(1, "draft", { text: "ignored" });
-  agent.silent = false;
-  expect(r.status).toBe(502);
-  expect(await r.json()).toEqual({ error: "omp did not answer" });
-}, 3500);
 
 test("disconnect restores the newest surviving socket with sync, then clears phone state", async () => {
   const second = new Extension(s, "1", "test/second");
@@ -751,4 +704,71 @@ test("TERN_AWUI_PROJECTS replaces the default list with a command's absolute, ex
   await s.stop();
   await s.start({ TERN_AWUI_PROJECTS: `${s.home}/bin/projects` });
   expect(await (await s.get("/api/projects")).json()).toEqual({ projects: [`${s.home}/alpha`, `${s.home}/beta`], home: s.home });
+});
+
+describe("a silent omp", () => {
+  // Its commands fail at the reply deadline: short in this sandbox only, so a slow round trip elsewhere isn't a failure.
+  const quiet = new Sandbox();
+  quiet.timings = { ...s.timings, bridgeReplyMs: 300 };
+  let omp: Extension;
+  beforeAll(async () => {
+    await quiet.start();
+    omp = new Extension(quiet);
+    await omp.connect();
+    await until(async () => item(await quiet.state(), 1).status === "working", "bridge ready");
+  }, 6000);
+  afterAll(() => quiet.close());
+
+  /** Submits `body` twice to a silent omp, the second while the first still waits on its reply. */
+  async function twice(body: Record<string, unknown>) {
+    omp.silent = true;
+    const first = quiet.action(1, "submit", body);
+    await until(() => omp.inbox.some((m) => m.t === "send" || m.t === "set"), "the first submission pending");
+    const replies = await Promise.all([first, quiet.action(1, "submit", body)]);
+    omp.silent = false;
+    return replies;
+  }
+
+  test("an image or follow-up send carries the phone's id; a resend while it runs waits for it instead of sending again", async () => {
+    omp.inbox = [];
+    for (const id of [7, null, "", "x".repeat(65), "has space", "a/b"])
+      expect((await quiet.action(1, "submit", { text: "later", followUp: true, id })).status).toBe(400);
+    expect(omp.inbox.filter((m) => m.t === "send")).toEqual([]);
+    const id = crypto.randomUUID();
+    const replies = await twice({ text: "later", followUp: true, id });
+    for (const r of replies) expect(await r.json()).toEqual({ error: "omp did not take the message" });
+    expect(omp.inbox.filter((m) => m.t === "send")).toMatchObject([{ text: "later", followUp: true, id }]);
+    // Once it has settled, a resend goes out again: omp, not the server, knows whether it took that id.
+    omp.inbox = [];
+    expect((await quiet.action(1, "submit", { text: "later", followUp: true, id })).status).toBe(200);
+    expect(await omp.take("send")).toMatchObject({ id });
+  }, 4000);
+
+  test("a plain send with the phone's id runs once: a resend waits for it, and after success does nothing; a failure is retried", async () => {
+    omp.inbox = [];
+    quiet.clearCalls();
+    const id = crypto.randomUUID();
+    const replies = await twice({ text: "only once", id });
+    for (const r of replies) expect(await r.json()).toEqual({ error: "omp did not take the draft" });
+    expect(omp.inbox.filter((m) => m.t === "set")).toHaveLength(1);
+    expect(quiet.calls()).toEqual([]);
+    // The failure isn't remembered: the retry types it.
+    omp.inbox = [];
+    expect((await quiet.action(1, "submit", { text: "only once", id })).status).toBe(200);
+    expect((await omp.take("set")).text).toBe("only once");
+    expect(quiet.calls()).toEqual([["send", "1", "keys", "Enter"]]);
+    // Its reply was lost and the phone sends again: nothing is typed twice.
+    omp.inbox = [];
+    expect(await (await quiet.action(1, "submit", { text: "only once", id })).json()).toEqual({ ok: true });
+    expect(omp.inbox).toEqual([]);
+    expect(quiet.calls()).toEqual([["send", "1", "keys", "Enter"]]);
+  }, 4000);
+
+  test("a non-answering extension yields a bounded error instead of hanging HTTP", async () => {
+    omp.silent = true;
+    const r = await quiet.action(1, "draft", { text: "ignored" });
+    omp.silent = false;
+    expect(r.status).toBe(502);
+    expect(await r.json()).toEqual({ error: "omp did not answer" });
+  }, 3500);
 });

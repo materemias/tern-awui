@@ -28,10 +28,13 @@ export function fakeClock(): FakeClock {
   const timers = new Map<number, Timer>();
   let now = performance.now();
   let seq = 0;
-  // Far above the ids the real timers hand out, so neither clock clears the other's timer.
+  // Far above the ids the real timers hand out; a timer the clock doesn't own (started before it was installed) is cleared for real.
   let ids = 1e9;
   const add = (t: Omit<Timer, "seq">) => (timers.set(++ids, { ...t, seq: seq++ }), ids);
-  const clear = (id?: number) => void timers.delete(id ?? -1);
+  const clearer = (real: unknown) => (id?: unknown) => {
+    if (!timers.delete(id as number)) (real as ((id?: unknown) => void) | undefined)?.(id);
+  };
+  const clear = { clearTimeout: clearer(g.clearTimeout), clearInterval: clearer(g.clearInterval), cancelAnimationFrame: clearer(g.cancelAnimationFrame) };
   const fake: Record<(typeof keys)[number], unknown> = {
     setTimeout: (fn: (...a: unknown[]) => void, ms = 0, ...args: unknown[]) => add({ at: now + Math.max(0, ms), fn: () => fn(...args) }),
     setInterval: (fn: (...a: unknown[]) => void, ms = 0, ...args: unknown[]) => {
@@ -39,9 +42,7 @@ export function fakeClock(): FakeClock {
       return add({ at: now + every, every, fn: () => fn(...args) });
     },
     requestAnimationFrame: (fn: (now: number) => void) => add({ at: (Math.floor(now / 16) + 1) * 16, fn }),
-    clearTimeout: clear,
-    clearInterval: clear,
-    cancelAnimationFrame: clear,
+    ...clear,
   };
   for (const k of keys) Object.defineProperty(g, k, { configurable: true, writable: true, value: fake[k] });
   Object.defineProperty(performance, "now", { configurable: true, writable: true, value: () => now });
@@ -65,6 +66,7 @@ export function fakeClock(): FakeClock {
       timers.clear();
       for (const [k, d] of saved) d ? Object.defineProperty(g, k, d) : Reflect.deleteProperty(g, k);
       if (savedNow) Object.defineProperty(performance, "now", savedNow);
+      else Reflect.deleteProperty(performance, "now");
     },
   };
 }

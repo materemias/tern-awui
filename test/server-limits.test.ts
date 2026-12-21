@@ -129,8 +129,10 @@ test("cancel drops the continue; without a reset time only Continue now is offer
   await until(async () => (await s.action(1, "continue", { when: "reset" })).ok, "the continue set");
   expect((await s.action(1, "continue", { cancel: true })).ok).toBe(true);
   expect(saved()).toEqual([]);
-  // Past the limit's time, omp's usage report (the fake omp has none) tells no other.
+  // Past the limit's time, omp's usage report (the fake omp has none) tells no other. A live timer
+  // would look again within STEP_MS: wait out several steps before asserting it sent nothing.
   held = held! + 2 * STEP_MS;
+  await Bun.sleep(4 * STEP_MS);
   expect(continues()).toBe(0);
   expect(obj(await (await s.action(1, "continue", { when: "reset" })).json())).toEqual({ error: "the reset time isn't known: continue now instead" });
   expect((await s.action(1, "continue", { when: "now", id: "now-1" })).ok).toBe(true);

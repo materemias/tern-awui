@@ -60,20 +60,30 @@ describe("startup and shutdown", () => {
     writeFileSync(command, `#!/bin/bash
 if [ "$1" = events ]; then
   echo attempt >> "$TERN_FAKE_DIR/attempts"
+  # The second attempt exits only when the test says, so the retry wait starts after a known moment.
+  if [ "$(wc -l < "$TERN_FAKE_DIR/attempts")" -ge 2 ]; then
+    while [ ! -e "$TERN_FAKE_DIR/release-events" ]; do sleep 0.01; done
+  fi
   exit 0
 fi
 exec "$TERN_FAKE_DIR/bin/tern-real" "$@"
 `);
-    // A 300 ms retry wait, so stopping in well under a third of it proves stop cancels the wait.
-    s.timings = { ternEventsRetryMs: 300 };
+    const retryMs = 1000;
+    s.timings = { ternEventsRetryMs: retryMs };
+    const attempts = () => (existsSync(`${s.home}/attempts`) ? readFileSync(`${s.home}/attempts`, "utf8").trim().split("\n").length : 0);
     try {
       await s.start();
       // Real subprocess exits drive the reconnect loop; wait for its second attempt.
-      await until(() => existsSync(`${s.home}/attempts`) && readFileSync(`${s.home}/attempts`, "utf8").trim().split("\n").length >= 2, "event follower retry");
+      await until(() => attempts() >= 2, "event follower retry");
       expect((await s.get("/api/state")).status).toBe(200);
+      writeFileSync(`${s.home}/release-events`, "");
+      // Once the second attempt has exited, the retry wait is pending: a stop that waited it out would take the rest of it.
+      await until(() => Bun.spawnSync(["pgrep", "-f", `${command} events`]).exitCode === 1, "second attempt exited");
       const stopping = Date.now();
       await s.stop();
-      expect(Date.now() - stopping).toBeLessThan(100); // Don't wait out the retry.
+      // Times stop alone: a slow observation of the exit only shortens what is left of the wait, never lengthens this.
+      expect(Date.now() - stopping).toBeLessThan(retryMs / 2);
+      expect(attempts()).toBe(2);
     } finally {
       await s.stop();
       s.timings = undefined;
@@ -208,19 +218,27 @@ describe.skipIf(process.platform === "win32")("slow commands", () => {
   const s = new Sandbox();
   afterAll(() => s.close());
 
-  // A real hanging command the server kills at its (shortened, 300 ms) deadline.
+  // A real hanging command the server kills at its (shortened, 600 ms) deadline.
   test("a hanging TERN_AWUI_PROJECTS command neither blocks other requests nor the list for long", async () => {
     writeFileSync(`${s.home}/bin/projects`, `#!/bin/sh\ntouch "$TERN_FAKE_DIR/projects-started"\nsleep 30\n`, { mode: 0o755 });
-    s.timings = { projectsTimeoutMs: 300 };
+    const deadlineMs = 600;
+    s.timings = { projectsTimeoutMs: deadlineMs };
     await s.start({ TERN_AWUI_PROJECTS: `${s.home}/bin/projects` });
     const started = Date.now();
-    const projects = s.get("/api/projects").then((r) => r.json());
+    let listed = false;
+    const projects = s.get("/api/projects").then((r) => {
+      listed = true;
+      return r.json();
+    });
     await until(() => existsSync(`${s.home}/projects-started`), "projects command running");
     const asked = Date.now();
     expect((await s.get("/api/push/key")).status).toBe(200);
-    expect(Date.now() - asked).toBeLessThan(100); // Well inside the command's deadline.
+    // Answered while the command still hangs, well inside its deadline.
+    expect(listed).toBe(false);
+    expect(Date.now() - asked).toBeLessThan(deadlineMs / 2);
     expect(await projects).toEqual({ projects: [], home: s.home });
-    expect(Date.now() - started).toBeLessThan(1000);
+    // Killed at the deadline, not after the command's 30 s.
+    expect(Date.now() - started).toBeLessThan(5 * deadlineMs);
     await s.stop();
   });
 });
@@ -329,7 +347,7 @@ describe("web push", () => {
       if (statusCode) throw Object.assign(new Error("push service error"), { statusCode });
       return {};
     };
-    s.timings = { doneSettleMs: 300 };
+    s.timings = { doneSettleMs: 600 };
     await s.start();
     for (const endpoint of ["https://push.test/ok", ...Object.keys(failures)])
       expect((await s.post("/api/push/subscribe", { endpoint, keys: { p256dh: "key", auth: "auth" } })).status).toBe(200);
@@ -369,7 +387,7 @@ describe("web push", () => {
       await until(async () => item(await s.state(), 1).status === "working", "working again");
       // This integration checks the platform's settle/cancel timer with real WebSocket traffic;
       // advancing a global fake clock would also advance the socket/stream polling deadlines.
-      // Settling takes 300 ms here (set in beforeAll): the follow-up arrives at a quarter of it.
+      // Settling takes 600 ms here (set in beforeAll): the follow-up arrives at an eighth of it.
       ext.report({ status: "idle", leaf });
       await Bun.sleep(75);
       ext.report({ status: "working" });
@@ -377,8 +395,8 @@ describe("web push", () => {
       ext.report({ status: "idle" });
       const started = Date.now();
       await until(() => sent.length === 2, "done pushes");
-      // Settling restarted at the second idle: the first idle's timer would have fired 150 ms after it.
-      expect(Date.now() - started).toBeGreaterThan(225);
+      // Settling restarted at the second idle: the first idle's timer would have fired at most 450 ms after it.
+      expect(Date.now() - started).toBeGreaterThan(525);
       expect(sent.map((p) => p.endpoint)).toEqual(["https://push.test/ok", "https://push.test/flaky"]);
       expect(sent[0].payload).toEqual({ title: "MOBILE: Build phone UI", body: "Finished · Done with build now", block: "1", badge: 1 });
       expect(sent).toHaveLength(2);
