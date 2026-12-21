@@ -84,6 +84,12 @@ These run on the desktop beside Tern and omp. tern-awui picks them up by itself;
   cd sterna && tern plugin link tern
   ```
 
+- **[tern-focus-widen](https://github.com/materemias/tern-focus-widen).** In a Tern tab with four or more columns, the agent you focus gets the room and the others step aside.
+
+  ```sh
+  tern plugin install github.com/materemias/tern-focus-widen
+  ```
+
 - **[omp-compact](https://github.com/arksdev/omp-compact).** Folds omp's tool log in the Tern pane to one line per action, as tern-awui does on the phone, so both read alike.
 
   ```sh
