@@ -31,7 +31,7 @@ try {
   // The symbols font's @font-face rules (assets.ts) go first in style.css; every chunk they name is copied, so a missing one fails the build.
   const fonts = readFileSync(join(root, "assets", "symbols", "symbols.css"), "utf8");
   const chunks = [...fonts.matchAll(/url\("(symbols\/[0-9a-f]+-[0-9a-f]{8}\.woff2)"\)/g)].map(([, f]) => f);
-  if (chunks.length !== fonts.split("@font-face").length - 1) throw new Error("symbols.css holds a rule whose chunk build.ts can't find");
+  if (!chunks.length || chunks.length !== fonts.split("@font-face").length - 1) throw new Error("symbols.css holds no rules, or a rule whose chunk build.ts can't find");
   mkdirSync(join(staging, "symbols"));
   for (const f of chunks) copyFileSync(join(root, "assets", f), join(staging, f));
   writeFileSync(join(staging, "style.css"), fonts + readFileSync(join(root, "web", "style.css"), "utf8"));

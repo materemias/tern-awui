@@ -360,8 +360,9 @@ export function callResult(outcome: string, detail: string): string {
 	return `Call ${outcome}: ${detail}. Do not retry right away; continue with what you can do, and leave a clear written summary.`;
 }
 
-/** `retryMs`: the reconnect delay, for tests; omp passes only `pi`. */
-export default function ternMobile(pi: Pi, { retryMs = RETRY_MS }: { retryMs?: number } = {}): void {
+/** `retryMs`: the reconnect delay, for tests. */
+export default function ternMobile(pi: Pi, options?: { retryMs?: number }): void {
+	const retryMs = options?.retryMs ?? RETRY_MS;
 	// Read when omp loads the extension (tests load it once and call this per scenario).
 	const PANE = process.env.TERN_PANE;
 	if (!PANE) return;
