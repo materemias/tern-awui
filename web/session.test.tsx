@@ -302,9 +302,15 @@ test("a failed Park says why and stays", async () => {
   expect(location.hash).toBe("#/b/5");
 });
 
-test("an opened file offers no Park: Tern's list would lose it once parked", async () => {
+test("an opened file offers Park only on a Tern that keeps it listed; a page only Unpark once parked", async () => {
   await open(item({ agent: null, live: null, status: null, doc: "/w/README.md" }));
+  expect((await menuRows()).map((r) => r.textContent)).toEqual(["Park", "Show on desktop"]);
+  await emit("state", state([item({ agent: null, live: null, status: null, doc: "/w/README.md" })], { parkFiles: false }));
   expect((await menuRows()).map((r) => r.textContent)).toEqual(["Show on desktop"]);
+  await open(item({ agent: null, live: null, status: null, page: "https://example.com/" }));
+  expect((await menuRows()).map((r) => r.textContent)).toEqual(["Show on desktop"]);
+  await open(item({ agent: null, live: null, status: null, page: "https://example.com/", parked: true }));
+  expect((await menuRows()).map((r) => r.textContent)).toEqual(["Unpark"]);
 });
 
 test("a delayed close reply does not leave a different session opened in the meantime", async () => {

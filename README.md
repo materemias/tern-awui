@@ -60,7 +60,7 @@ tern-awui runs no agents of its own. Every session it shows is an omp in a Tern 
 
 - **+ omp** starts omp in a new Tern tab in any project folder.
 - **Closed** reopens an omp, Claude Code or Codex session you typed into in a new Tern tab, and searches all of them.
-- **Park** puts a session away in Tern, still running, and the **Parked** tab brings it back.
+- **Park** puts a session, file or note away in Tern, still running, and the **Parked** tab brings it back.
 - **Show on desktop** brings the session's pane to the front in Tern, and **Close** closes it.
 - **Tern sessions.** With more than one, chips under the header narrow the list to one.
 - **Updates.** Tern shows a toast when a new release is out, and **tern-awui: Update** in its palette installs it.
@@ -188,7 +188,8 @@ What it does protect against, and why, is in [how it works](docs/architecture.md
 - The extension uses some omp internals, so a new omp version can turn single features off until the extension catches up. Answering `ask` forms needs omp 18.18.3 or newer.
 - Voice calls need an omp newer than 18.13.3 signed in to OpenAI Codex. A call stays on the phone that started it and ends when you leave the session. With the screen off, Android mutes the microphone, so use the black screen instead.
 - Calls from the agent need an Android phone and a Firebase project; there is no iPhone app.
-- Parking, the desktop's update toast and palette commands, and some Tern session features need the Tern plugin the installer links. After a `git pull`, `tern plugin reload tern-awui` loads the new one.
+- Parking files and notes needs Tern 1.0.2 or newer. On older Tern, parking at all needs the Tern plugin the installer links.
+- The desktop's update toast and palette commands, and some Tern session features, need the Tern plugin. After a `git pull`, `tern plugin reload tern-awui` loads the new one.
 - The server asks GitHub for the latest release twice a day; `TERN_AWUI_UPDATE_CHECK=off` stops it.
 - Tern's browser blocks show as a screenshot that refreshes every 10 seconds, not a live page; pages in a second Tern window and canvas blocks (whiteboards and plugin panels) don't show at all.
 - Waiting needs Sterna on the desktop.

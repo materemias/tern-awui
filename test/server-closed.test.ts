@@ -193,6 +193,29 @@ test("a Windows tab running the tool (an .exe or .cmd, a quoted path) is the ses
   }
 });
 
+test("a parked pane running the tool, in a session's deck or in no tab, is the session's pane, or asks first", async () => {
+  const first = obj(arr(s.tree.sessions)[0]);
+  const original = JSON.stringify(s.tree);
+  first.parked = [{ id: 13, cwd: `${s.home}/alpha`, command: `claude --resume ${CLAUDE_ID}`, exited: null }];
+  s.tree.detached = [{ id: 14, cwd: `${s.home}/beta`, command: "codex", exited: null }];
+  s.saveTree();
+  s.signal();
+  await until(async () => JSON.stringify(await s.state()).includes('"block":"14"'), "parked panes listed");
+  s.clearCalls();
+  try {
+    expect(await (await s.post("/api/closed/resume", { id: CLAUDE_ID, agent: "claude" })).json()).toEqual({ block: "13" });
+    const asked = await s.post("/api/closed/resume", { id: CODEX_ID, agent: "codex" });
+    expect(asked.status).toBe(409);
+    expect(obj(await asked.json()).confirm).toBe(true);
+    expect(s.calls()).toEqual([]);
+  } finally {
+    s.tree = JSON.parse(original);
+    s.saveTree();
+    s.signal();
+    await until(async () => !JSON.stringify(await s.state()).includes('"block":"14"'), "parked panes gone");
+  }
+});
+
 test("resume launches nothing, even forced, while Tern's tab list can't be read", async () => {
   // A fresh server, so no cached listing hides the broken one.
   await s.stop();

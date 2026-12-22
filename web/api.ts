@@ -99,6 +99,8 @@ export type State = {
   roles: Role[];
   /** The window's Tern sessions in Tern's order; `shown`: the one the desktop shows. */
   ternSessions: TernSession[];
+  /** Tern parks files and notes so they stay listed (Tern 1.0.2 and newer). */
+  parkFiles: boolean;
   /** Unseen updates across sessions. */
   badge: number;
   at: number;

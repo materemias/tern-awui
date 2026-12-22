@@ -993,6 +993,8 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     roles: Role[];
     /** The window's Tern sessions in Tern's order; `shown`: the one the desktop shows. */
     ternSessions: TernSession[];
+    /** Tern parks files and notes so they stay listed (1.0.2 and newer, `ternParks`). */
+    parkFiles: boolean;
     /** Unseen updates across sessions: the app icon's badge. */
     badge: number;
     at: number;
@@ -1108,11 +1110,37 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
   }
 
   /**
-   * The panes parked in this window's sessions, which tern-awui's Tern plugin (0.3 and newer) lists;
-   * null when it can't tell (no plugin, an older one, no answer). `tern ls` lists among `detached`
-   * every pane in no tab, also one parked in a session that has since closed, which no window can
-   * bring back. Asked only while `tern ls` lists a pane in no tab, and again only once those panes
-   * or Tern's sessions change, or after `DECKS_TTL_MS` (a plugin installed or updated meanwhile).
+   * Whether a `tern ls --json` tree comes from a Tern (1.0.2 and newer) that lists each session's
+   * parked blocks (`sessions[].parked`, file blocks too) and parks and unparks from its CLI (`tern
+   * park`, `tern unpark`). Its `detached` then holds only panes no tab holds and no session parks.
+   */
+  function ternParks(tree: Obj): boolean {
+    return arr(tree.sessions).some((s) => Array.isArray(obj(s).parked));
+  }
+
+  /** Every session's parked blocks in a `tern ls --json` tree (none before Tern 1.0.2). */
+  function parkedIn(tree: Obj): Obj[] {
+    return arr(tree.sessions).flatMap((s) => arr(obj(s).parked)).map(obj);
+  }
+
+  /** `ternParks` of the current `tern ls`, or why it can't be read. */
+  async function ternParksNow(): Promise<{ native: boolean } | { error: string }> {
+    const ls = await ternTree();
+    if (ls.error) return { error: ls.error };
+    try {
+      return { native: ternParks(obj(JSON.parse(ls.out))) };
+    } catch {
+      return { error: "unreadable answer" };
+    }
+  }
+
+  /**
+   * Before Tern 1.0.2: the panes parked in this window's sessions, which tern-awui's Tern plugin (0.3
+   * and newer) lists; null when it can't tell (no plugin, an older one, no answer) or Tern lists them
+   * itself (`ternParks`). Such a `tern ls` lists among `detached` every pane in no tab, also one
+   * parked in a session that has closed since, which no window can bring back. Asked only while `tern
+   * ls` lists a pane in no tab, and again only once those panes or Tern's sessions change, or after
+   * `DECKS_TTL_MS` (a plugin installed or updated meanwhile).
    */
   let decksCache: { key: string; at: number; value: Promise<Set<string> | null> } | null = null;
   /** The running or last decks ask: one at a time, as they share the request files. */
@@ -1122,6 +1150,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     try {
       parsed = obj(JSON.parse((await tree).out));
     } catch {}
+    if (ternParks(parsed)) return null;
     const parked = arr(parsed.detached).map((b) => String(obj(b).id)).sort();
     if (!parked.length) return new Set();
     const key = JSON.stringify([parked, ternSessionsOf(parsed).map((s) => s.id)]);
@@ -1167,7 +1196,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     try {
       parsed = obj(JSON.parse((await tree).out));
     } catch {}
-    const ids = [...arr(parsed.sessions).map(obj).flatMap((s) => arr(s.tabs).flatMap((t) => arr(obj(t).blocks))), ...arr(parsed.detached)]
+    const ids = [...arr(parsed.sessions).flatMap((s) => arr(obj(s).tabs).flatMap((t) => arr(obj(t).blocks))), ...parkedIn(parsed), ...arr(parsed.detached)]
       .map(obj)
       .filter((b) => str(b.browser))
       .map((b) => String(b.id))
@@ -1222,11 +1251,14 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     const counts: Record<string, number> = { working: 0, blocked: 0, idle: 0 };
     // What a session's extension should be: this server's protocol and the checkout's file.
     const current = { protocol: PROTOCOL, build: extension.build() };
-    // Parked panes are listed apart from the tabs, as `detached`.
+    // Parked panes are listed apart from the tabs: under their session's `parked` (Tern 1.0.2 and
+    // newer), or all together as `detached` before.
+    const native = ternParks(tree);
+    const decked = parkedIn(tree);
     const detached = arr(tree.detached).map(obj);
-    const parked = new Set(detached.map((b) => String(b.id)));
+    const parked = new Set([...decked, ...detached].map((b) => String(b.id)));
     // In no tab and in no deck of this window: parked in a Tern session that has closed since.
-    const stranded = new Set(decks ? [...parked].filter((id) => !decks.has(id)) : []);
+    const stranded = new Set(native ? detached.map((b) => String(b.id)) : decks ? [...parked].filter((id) => !decks.has(id)) : []);
     // Every block, and the Tern session whose tab holds it; parked ones are in none.
     const blocks: Obj[] = [];
     const sessionOf = new Map<string, string>();
@@ -1236,7 +1268,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
           blocks.push(b);
           sessionOf.set(String(b.id), str(s.name));
         }
-    blocks.push(...detached);
+    blocks.push(...decked, ...detached);
     // Every distinct cwd at once; only a cwd seen for the first time waits for git.
     const cwds = [...new Set(blocks.map((b) => str(b.cwd, HOME)))];
     const repos = new Map(await Promise.all(cwds.map((cwd) => repoOf(cwd, HOME, invalidateState).then((r) => [cwd, r] as const))));
@@ -1326,6 +1358,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
       counts,
       roles: settings.roles,
       ternSessions: ternSessionsOf(tree),
+      parkFiles: native,
       badge: unseen.size,
       missedCalls: missedView(),
       at: Date.now(),
@@ -1366,7 +1399,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     if (!view) {
       const rows = rowKeys(s);
       const order: [string, string[]][] = s.projects.map((p) => [p.name, p.items.map((i) => i.block)]);
-      view = { rows, order, key: `${JSON.stringify([order, s.counts, s.roles, s.ternSessions, s.extension, s.badge, s.app, s.missedCalls, s.update])}\0${[...rows.values()].join("\0")}` };
+      view = { rows, order, key: `${JSON.stringify([order, s.counts, s.roles, s.ternSessions, s.parkFiles, s.extension, s.badge, s.app, s.missedCalls, s.update])}\0${[...rows.values()].join("\0")}` };
       stateViews.set(s, view);
     }
     return view;
@@ -1498,44 +1531,56 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
 
   /**
    * Parks a pane in Tern, or unparks it into a tab of its own, in Tern session `session` (an id)
-   * when given; null once `tern ls` shows it there.
+   * when given; null once `tern ls` shows it there. `native`: Tern parks from its CLI (`ternParks`).
    */
-  function parkPane(block: string, park: boolean, session: string | null = null): Promise<string | null> {
+  function parkPane(block: string, park: boolean, session: string | null, native: boolean): Promise<string | null> {
     const running = parking.get(block);
     if (running?.park === park && running.session === session) return running.done;
-    const entry = { park, session, done: (running?.done ?? Promise.resolve(null)).then(() => requestPark(block, park, session)) };
+    const entry = { park, session, done: (running?.done ?? Promise.resolve(null)).then(() => requestPark(block, park, session, native)) };
     parking.set(block, entry);
     void entry.done.then(() => parking.get(block) === entry && parking.delete(block));
     return entry.done;
   }
 
   /**
-   * Tern's CLI can't park or unpark: tern-awui's Tern plugin (tern-plugin/) does, claiming a `tern
-   * open` of a request file. Without the plugin that open would show the file, so it is checked first.
+   * Tern 1.0.2 and newer park and unpark from the CLI. Older ones can't: tern-awui's Tern plugin
+   * (tern-plugin/) does, claiming a `tern open` of a request file. Without the plugin that open would
+   * show the file, so it is checked first.
    */
-  async function requestPark(block: string, park: boolean, session: string | null): Promise<string | null> {
+  async function requestPark(block: string, park: boolean, session: string | null, native: boolean): Promise<string | null> {
     const verb = park ? "park" : "unpark";
-    const { plugin, failed } = await ternPlugin();
-    if (failed) return `tern plugin list failed (${failed}): parking needs a Tern with plugins`;
-    if (!plugin) return `To ${verb} panes, Tern needs tern-awui's plugin: run \`bun install.ts\` again`;
-    if (plugin.status !== "ready") return `tern-awui's Tern plugin isn't ready (${str(plugin.status, "no status")}): see \`tern plugin list\``;
-    // 0.1 reads only `unpark <pane>`; a request it doesn't know would open as a file instead.
-    if (session && pluginBefore(plugin, 2))
-      return "tern-awui's Tern plugin predates unparking into a chosen session: run `tern plugin reload tern-awui`";
-    const dir = join(CONFIG_DIR, "tern-awui-requests");
-    const file = join(dir, `${verb}-${block}`);
+    let file: string | null = null;
+    if (!native) {
+      const { plugin, failed } = await ternPlugin();
+      if (failed) return `tern plugin list failed (${failed}): parking needs a Tern with plugins`;
+      if (!plugin) return `To ${verb} panes, Tern needs tern-awui's plugin: run \`bun install.ts\` again`;
+      if (plugin.status !== "ready") return `tern-awui's Tern plugin isn't ready (${str(plugin.status, "no status")}): see \`tern plugin list\``;
+      // 0.1 reads only `unpark <pane>`; a request it doesn't know would open as a file instead.
+      if (session && pluginBefore(plugin, 2))
+        return "tern-awui's Tern plugin predates unparking into a chosen session: run `tern plugin reload tern-awui`";
+      file = join(CONFIG_DIR, "tern-awui-requests", `${verb}-${block}`);
+    }
     try {
-      mkdirSync(dir, { recursive: true });
-      // The plugin acts only on a file holding exactly this line.
-      writeFileSync(file, `${verb} ${block}${session ? ` ${session}` : ""}\n`);
-      // The plugin claims the open, so tern reports that no file block opened: only the list tells.
-      await tern(["open", file]);
+      if (file) {
+        mkdirSync(dirname(file), { recursive: true });
+        // The plugin acts only on a file holding exactly this line.
+        writeFileSync(file, `${verb} ${block}${session ? ` ${session}` : ""}\n`);
+        // The plugin claims the open, so tern reports that no file block opened: only the list tells.
+        await tern(["open", file]);
+      } else {
+        // Unparked into a tab of its own, leaving the desktop on what it shows: the phone opens the pane.
+        const moved = await tern(park ? ["park", block] : ["unpark", block, ...(session ? [session] : []), "--no-focus"]);
+        if (moved.error) return moved.error;
+      }
+      // The window moves the pane, then publishes the layout `tern ls` reads.
       for (let tries = 0; tries < 10; tries++) {
         const ls = await tern(["ls", "--json"]);
         if (ls.error) return ls.error;
         const tree = obj(JSON.parse(ls.out));
-        const tabs = arr(tree.sessions).filter((s) => !session || String(obj(s).id) === session);
-        const there = park ? arr(tree.detached) : tabs.flatMap((s) => arr(obj(s).tabs).flatMap((t) => arr(obj(t).blocks)));
+        const sessions = arr(tree.sessions).map(obj);
+        const tabs = sessions.filter((s) => !session || String(s.id) === session);
+        // A pane in `detached` on Tern 1.0.2 is stranded, not parked.
+        const there = park ? (native ? parkedIn(tree) : arr(tree.detached)) : tabs.flatMap((s) => arr(s.tabs).flatMap((t) => arr(obj(t).blocks)));
         if (there.some((b) => String(obj(b).id) === block)) return null;
         await Bun.sleep(timings.parkPollMs);
       }
@@ -1543,7 +1588,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     } catch (err) {
       return `${verb}: ${err instanceof Error ? err.message : String(err)}`;
     } finally {
-      rmSync(file, { force: true });
+      if (file) rmSync(file, { force: true });
       invalidateTree();
     }
   }
@@ -2368,15 +2413,15 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     if (!cwd) return { status: 409, body: { error: "its folder is gone or not responding" } };
     // Without Tern's blocks there is no telling whether the tool runs this session already: no launch, even forced.
     const ls = await ternTree();
-    let sessions: unknown;
+    let tree: Obj | null = null;
     try {
-      sessions = obj(JSON.parse(ls.out)).sessions;
+      tree = obj(JSON.parse(ls.out));
     } catch {}
-    if (ls.error || !Array.isArray(sessions))
+    if (ls.error || !tree || !Array.isArray(tree.sessions))
       return { status: 503, body: { error: `can't list Tern's tabs to check this session isn't open: ${ls.error ?? "unreadable answer"}. Try again.` } };
-    const unbridged = sessions
-      .flatMap((t) => arr(obj(t).tabs).flatMap((tab) => arr(obj(tab).blocks).map(obj)))
-      .filter((b) => !bridges.has(String(b.id)) && b.exited == null && RUNS[agent].test(str(b.command)));
+    // Parked panes keep running their tool too: those in a session's deck and those in no tab.
+    const blocks = [...arr(tree.sessions).flatMap((t) => arr(obj(t).tabs).flatMap((tab) => arr(obj(tab).blocks))), ...parkedIn(tree), ...arr(tree.detached)].map(obj);
+    const unbridged = blocks.filter((b) => !bridges.has(String(b.id)) && b.exited == null && RUNS[agent].test(str(b.command)));
     const named = unbridged.find((b) => str(b.command).includes(id));
     if (named) return { status: 200, body: { block: String(named.id) } };
     if (!force && unbridged.some((b) => resolve(str(b.cwd)) === resolve(cwd))) {
@@ -2638,13 +2683,17 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
           if (item.parked === (action === "park")) return json({ ok: true });
           if (action === "unpark" && item.stranded)
             return json({ error: "It was parked in a Tern session that has closed since, so Tern can't bring it back. You can still open it here, or close it." }, 409);
-          // A parked file block drops out of `tern ls` altogether: the phone could neither see nor unpark it.
-          // Pages stay put too, as unparking one is untried.
-          if (item.doc || item.page) return json({ error: "Files, notes and pages can't be parked from here" }, 409);
+          // Pages stay put, as parking one is untried; one parked on the desktop may come back.
+          if (item.page && action === "park") return json({ error: "Pages can't be parked from here" }, 409);
+          const parks = await ternParksNow();
+          if ("error" in parks) return json({ error: `can't list Tern's blocks: ${parks.error}. Try again.` }, 503);
+          // Before Tern 1.0.2 a parked file block dropped out of `tern ls`: the phone could neither see nor unpark it.
+          if (item.doc && action === "park" && !parks.native)
+            return json({ error: "Files and notes can't be parked from here before Tern 1.0.2: update Tern" }, 409);
           // An unpark may name the Tern session whose new tab takes the pane.
           const session = action === "unpark" ? await launchSession(body) : null;
           if (session && "status" in session) return json(session.body, session.status);
-          return done(await parkPane(block, action === "park", session?.id ?? null));
+          return done(await parkPane(block, action === "park", session?.id ?? null, parks.native));
         }
         case "keys":
           return done(await sendKeys(block, arr(body.keys).map((k) => str(k))));

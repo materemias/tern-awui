@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { arr, obj } from "../lib/json";
-import { Events, Sandbox, item } from "./server-harness";
+import { Events, Sandbox, item, until } from "./server-harness";
 
 // Two Tern sessions: Default (shown) holds panes 1 and 2, pi-durable pane 5; pane 6 is parked.
 const s = new Sandbox();
@@ -87,6 +87,46 @@ test("an unpark naming a session asks the plugin for a tab there; an older plugi
     rmSync(`${s.home}/plugins.json`, { force: true });
     rmSync(`${s.home}/open-tree.json`, { force: true });
     rmSync(`${s.home}/requests`, { force: true });
+    s.tree = JSON.parse(original);
+    s.saveTree();
+    s.signal();
+  }
+});
+
+test("with Tern 1.0.2 and newer, parked blocks come from their session's `parked`, files too, and unpark runs `tern unpark` without the plugin", async () => {
+  const notes = { id: 11, cwd: `${s.home}/alpha`, file: `${s.home}/alpha/notes.md` };
+  const left = { id: 9, cwd: `${s.home}/beta`, program: "/bin/zsh", title: "Left behind" };
+  const sessions = arr(s.tree.sessions).map(obj);
+  const original = JSON.stringify(s.tree);
+  s.tree = { sessions: [{ ...sessions[0], parked: [away, notes] }, { ...sessions[1], parked: [] }], detached: [left] };
+  s.saveTree();
+  try {
+    s.signal();
+    const state = await until(async () => {
+      const st = await s.state();
+      return item(st, 11)?.parked && item(st, 9)?.stranded ? st : null;
+    }, "the parked blocks listed");
+    expect(state.parkFiles).toBe(true);
+    expect([6, 11, 9].map((b) => [item(state, b).parked, item(state, b).stranded, item(state, b).ternSession])).toEqual([
+      [true, false, null],
+      [true, false, null],
+      [true, true, null],
+    ]);
+    // No plugin installed: Tern itself unparks, into pi-durable, leaving the desktop as it is.
+    const unparked = { sessions: [{ ...sessions[0], parked: [notes] }, { ...sessions[1], tabs: [...arr(sessions[1].tabs), { blocks: [away] }], parked: [] }], detached: [left] };
+    writeFileSync(`${s.home}/open-tree.json`, JSON.stringify(unparked));
+    s.clearCalls();
+    expect(await (await s.action(6, "unpark", { session: "pi-durable" })).json()).toEqual({ ok: true });
+    expect(s.calls()).toEqual([["unpark", "6", "77", "--no-focus"]]);
+    expect(item(await s.state(), 6)).toMatchObject({ parked: false, ternSession: "pi-durable" });
+    // A refusal from Tern reaches the phone as it said it.
+    rmSync(`${s.home}/open-tree.json`);
+    writeFileSync(`${s.home}/fail`, "tern unpark: no Tern window on this machine shows the sessions\n");
+    writeFileSync(`${s.home}/exit`, "1");
+    const refused = await s.action(11, "unpark");
+    expect(await refused.json()).toEqual({ error: "tern unpark: no Tern window on this machine shows the sessions" });
+  } finally {
+    for (const f of ["open-tree.json", "fail", "exit"]) rmSync(`${s.home}/${f}`, { force: true });
     s.tree = JSON.parse(original);
     s.saveTree();
     s.signal();

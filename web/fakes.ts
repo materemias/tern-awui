@@ -271,6 +271,7 @@ export function state(items: Item[], over: Partial<State> = {}): State {
     counts: { working: items.filter((i) => i.status === "working").length, idle: items.filter((i) => i.status === "idle").length },
     roles: [],
     ternSessions: [],
+    parkFiles: true,
     badge: 0,
     at: 0,
     app: "",

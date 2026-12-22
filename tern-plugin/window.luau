@@ -1,5 +1,6 @@
 --!strict
--- tern-awui's part in Tern: parking and unparking panes, which Tern's command line can't do. The
+-- tern-awui's part in Tern: parking and unparking panes, which Tern's command line can't do before
+-- 1.0.2 (from 1.0.2 on the server runs `tern park`/`tern unpark` and asks nothing here). The
 -- server writes a request file named `park-<pane>` or `unpark-<pane>`, holding `<verb> <pane>`, into
 -- a `tern-awui-requests` folder and runs `tern open` on it; this route claims that open instead of
 -- showing the file. An unpark may also name a session, `unpark <pane> <session id>`: the pane's new

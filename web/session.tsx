@@ -202,7 +202,7 @@ export function Session({ block, callOnly = false }: { block: string; callOnly?:
             {!online && <span class="c-blocked">offline</span>}
           </div>
         </div>
-        <SessionMenu block={block} item={item} />
+        <SessionMenu block={block} item={item} parkFiles={state?.parkFiles ?? false} />
         {item && (
           <button
             class="icon-btn danger"
@@ -768,7 +768,7 @@ function JumpButtons({ unread, onLatest, onPrevious }: { unread: boolean; onLate
  * layout, with room to spare, they are icon buttons beside Close; on the phone they sit in a ⋯ menu,
  * so the title keeps the width. A tap outside or Escape closes the menu; ↑/↓ move between its rows.
  */
-function SessionMenu({ block, item }: { block: string; item: Item | undefined }) {
+function SessionMenu({ block, item, parkFiles }: { block: string; item: Item | undefined; parkFiles: boolean }) {
   const wide = useWide();
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
@@ -790,8 +790,8 @@ function SessionMenu({ block, item }: { block: string; item: Item | undefined })
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
   }, [open]);
-  // Files, notes and pages may vanish from `tern ls` once parked, so only programs' panes get Park.
-  const park = item && !item.doc && !item.page ? item : null;
+  // Pages park only from the desktop, as parking one here is untried; files and notes need a Tern that keeps them listed.
+  const park = item && (item.parked || (!item.page && (!item.doc || parkFiles))) ? item : null;
   // A parked pane is in no tab, so the desktop can't show it until it is unparked.
   const show = !item?.parked;
   if (!park && !show) return null;

@@ -2,10 +2,16 @@
 
 ## Unreleased
 
+### Features
+
+- Files and notes can be parked and unparked from the phone, with Tern 1.0.2 or newer.
+- Parking works without tern-awui's Tern plugin on Tern 1.0.2 or newer.
+
 ### Fixes
 
 - The app's first load fetches only the icon glyphs it shows, so title icons appear sooner.
 - A cold start fetches the app's code in one round trip fewer.
+- Resuming a closed session opens its pane when that pane is parked.
 
 ### Internal
 

@@ -94,6 +94,8 @@ case "$1" in
      # Its answer to decks: the panes parked in the window's sessions, from the test's decks file.
      if [ "$1" = open ] && [ "\${2##*/}" = decks-0 ] && [ -f "$TERN_FAKE_DIR/decks" ]; then cp "$TERN_FAKE_DIR/decks" "\${2%/*}/decks.out"; fi
      if [ "$1" = open ] && [ -f "$TERN_FAKE_DIR/open-tree.json" ]; then cp "$TERN_FAKE_DIR/open-tree.json" "$TERN_FAKE_DIR/tree.json"; printf 'tern open: cannot open in a file block\\n' >&2; exit 1; fi
+     # What \`tern park\` and \`tern unpark\` (Tern 1.0.2 and newer) do: the tree they leave behind.
+     if { [ "$1" = park ] || [ "$1" = unpark ]; } && [ -f "$TERN_FAKE_DIR/open-tree.json" ]; then cp "$TERN_FAKE_DIR/open-tree.json" "$TERN_FAKE_DIR/tree.json"; fi
      if [ -f "$TERN_FAKE_DIR/exit" ]; then exit "$(cat "$TERN_FAKE_DIR/exit")"; fi ;;
 esac
 `);

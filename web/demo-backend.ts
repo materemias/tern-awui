@@ -156,6 +156,7 @@ export class DemoServer {
       counts: { working: count("working"), blocked: count("blocked"), idle: count("idle") },
       roles: ROLES,
       ternSessions: TERN_SESSIONS,
+      parkFiles: true,
       badge: items.filter((i) => i.unseen).length,
       at: this.clock.now(),
       app: "",
@@ -288,7 +289,7 @@ export class DemoServer {
         if (s.item.parked === (action === "park")) return ok;
         if (action === "unpark" && s.item.stranded)
           return json({ error: "It was parked in a Tern session that has closed since, so Tern can't bring it back. You can still open it here, or close it." }, 409);
-        if (s.item.doc || s.item.page) return json({ error: "Files, notes and pages can't be parked from here" }, 409);
+        if (s.item.page && action === "park") return json({ error: "Pages can't be parked from here" }, 409);
         const target = action === "unpark" ? this.ternSession(body) : null;
         if (target instanceof Response) return target;
         s.item.parked = action === "park";
