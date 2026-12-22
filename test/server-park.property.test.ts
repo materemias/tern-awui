@@ -123,7 +123,7 @@ test("parked panes outside the window's decks are stranded and their unpark refu
             version,
             i,
             status: stranded[i] ? 409 : 200,
-            asked: stranded[i] ? [] : native ? [["unpark", String(target.id), "--no-focus"]] : [expect.any(Array)],
+            asked: stranded[i] ? [] : native ? [["unpark", String(target.id), "--no-focus"]] : [["open", expect.stringMatching(new RegExp(`/unpark-${target.id}$`))]],
           });
         },
       ),

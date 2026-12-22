@@ -1123,15 +1123,9 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     return arr(tree.sessions).flatMap((s) => arr(obj(s).parked)).map(obj);
   }
 
-  /** `ternParks` of the current `tern ls`, or why it can't be read. */
-  async function ternParksNow(): Promise<{ native: boolean } | { error: string }> {
-    const ls = await ternTree();
-    if (ls.error) return { error: ls.error };
-    try {
-      return { native: ternParks(obj(JSON.parse(ls.out))) };
-    } catch {
-      return { error: "unreadable answer" };
-    }
+  /** Every block in a `tern ls --json` tree: in tabs, parked in a session, and in no tab. */
+  function blocksIn(tree: Obj): Obj[] {
+    return [...arr(tree.sessions).flatMap((s) => arr(obj(s).tabs).flatMap((t) => arr(obj(t).blocks)).map(obj)), ...parkedIn(tree), ...arr(tree.detached).map(obj)];
   }
 
   /**
@@ -1196,8 +1190,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     try {
       parsed = obj(JSON.parse((await tree).out));
     } catch {}
-    const ids = [...arr(parsed.sessions).flatMap((s) => arr(obj(s).tabs).flatMap((t) => arr(obj(t).blocks))), ...parkedIn(parsed), ...arr(parsed.detached)]
-      .map(obj)
+    const ids = blocksIn(parsed)
       .filter((b) => str(b.browser))
       .map((b) => String(b.id))
       .sort();
@@ -2420,12 +2413,11 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     if (ls.error || !tree || !Array.isArray(tree.sessions))
       return { status: 503, body: { error: `can't list Tern's tabs to check this session isn't open: ${ls.error ?? "unreadable answer"}. Try again.` } };
     // Parked panes keep running their tool too: those in a session's deck and those in no tab.
-    const blocks = [...arr(tree.sessions).flatMap((t) => arr(obj(t).tabs).flatMap((tab) => arr(obj(tab).blocks))), ...parkedIn(tree), ...arr(tree.detached)].map(obj);
-    const unbridged = blocks.filter((b) => !bridges.has(String(b.id)) && b.exited == null && RUNS[agent].test(str(b.command)));
+    const unbridged = blocksIn(tree).filter((b) => !bridges.has(String(b.id)) && b.exited == null && RUNS[agent].test(str(b.command)));
     const named = unbridged.find((b) => str(b.command).includes(id));
     if (named) return { status: 200, body: { block: String(named.id) } };
     if (!force && unbridged.some((b) => resolve(str(b.cwd)) === resolve(cwd))) {
-      const what = agent === "omp" ? `An omp in ${cwd} isn't connected to tern-awui` : `${AGENT_NAMES[agent]} runs in a tab in ${cwd}`;
+      const what = agent === "omp" ? `An omp in ${cwd} isn't connected to tern-awui` : `${AGENT_NAMES[agent]} runs in a pane in ${cwd}`;
       return { status: 409, body: { error: `${what}, so it may be running this session.`, confirm: true } };
     }
     return newAgentTab(cwd, argv, session);
@@ -2685,15 +2677,15 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
             return json({ error: "It was parked in a Tern session that has closed since, so Tern can't bring it back. You can still open it here, or close it." }, 409);
           // Pages stay put, as parking one is untried; one parked on the desktop may come back.
           if (item.page && action === "park") return json({ error: "Pages can't be parked from here" }, 409);
-          const parks = await ternParksNow();
-          if ("error" in parks) return json({ error: `can't list Tern's blocks: ${parks.error}. Try again.` }, 503);
+          // The state `item` came from read this `tern ls`, so it knows the Tern.
+          const native = (await getState()).parkFiles;
           // Before Tern 1.0.2 a parked file block dropped out of `tern ls`: the phone could neither see nor unpark it.
-          if (item.doc && action === "park" && !parks.native)
+          if (item.doc && action === "park" && !native)
             return json({ error: "Files and notes can't be parked from here before Tern 1.0.2: update Tern" }, 409);
           // An unpark may name the Tern session whose new tab takes the pane.
           const session = action === "unpark" ? await launchSession(body) : null;
           if (session && "status" in session) return json(session.body, session.status);
-          return done(await parkPane(block, action === "park", session?.id ?? null, parks.native));
+          return done(await parkPane(block, action === "park", session?.id ?? null, native));
         }
         case "keys":
           return done(await sendKeys(block, arr(body.keys).map((k) => str(k))));
