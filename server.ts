@@ -316,11 +316,15 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     } catch {
       console.error(`${HELD_FILE} is unreadable: notifications held before the restart are lost`);
     }
+  let savedHeld = "";
   function saveHeld() {
     const asks = new Map([...owedAsks, ...[...heldNotes.values()].flatMap((h) => (h.ask ? [h.ask] : []))]);
     const waits = new Set([...waiting.owed, ...[...heldNotes.values()].flatMap((h) => h.waits ?? [])]);
+    const next = JSON.stringify({ asks: [...asks], waits: [...waits] });
+    if (next === savedHeld) return;
     try {
-      writePrivateFile(HELD_FILE, JSON.stringify({ asks: [...asks], waits: [...waits] }));
+      writePrivateFile(HELD_FILE, next);
+      savedHeld = next;
     } catch (error) {
       console.error("couldn't save the held notifications", error);
     }
@@ -339,10 +343,13 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
    * tern-awui+ app (FCM), or holds it as `key` while the user is at the desktop.
    */
   async function notifyAll(note: Note, key: string, held: Held) {
-    if (!atDesk) return deliver(note);
-    heldNotes.delete(key);
-    heldNotes.set(key, held);
+    if (atDesk) {
+      heldNotes.delete(key);
+      heldNotes.set(key, held);
+    }
+    // Also when it goes at once: one the last server held is no longer owed.
     if (held.ask || held.waits) saveHeld();
+    if (!atDesk) await deliver(note);
   }
   async function deliver(note: Note) {
     await Promise.all([pushAll(JSON.stringify(note)), notifyDevices(note)]);

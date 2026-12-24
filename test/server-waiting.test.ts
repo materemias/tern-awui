@@ -233,9 +233,10 @@ describe("with the CLI", () => {
     report({ atDesk: true });
     publish(view(session("closed", "on_me", { waits: [wait("w7", "on_me")] })));
     await until(() => s.handle!.held() === 1, "held wait");
-    const restart = async () => {
+    const restart = async (away = false) => {
       await s.stop();
       await s.start(waitingEnv);
+      if (away) report({ atDesk: false, since: Date.now() });
       await until(async () => (await waiting()).available, "first look");
     };
     await restart();
@@ -249,6 +250,15 @@ describe("with the CLI", () => {
     await Bun.sleep(100);
     expect(s.handle!.held()).toBe(0);
     expect(sent).toHaveLength(1);
+
+    // Already away when the server is back: it goes at once, and the next restart doesn't repeat it.
+    publish(view(session("closed", "on_me", { waits: [wait("w8", "on_me")] })));
+    await until(() => s.handle!.held() === 1, "next held wait");
+    await restart(true);
+    await until(() => sent.length === 2, "push");
+    await restart(true);
+    await Bun.sleep(100);
+    expect(sent).toHaveLength(2);
   });
 });
 

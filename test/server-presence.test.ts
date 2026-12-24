@@ -154,9 +154,10 @@ test("away, notifications go at once", async () => {
 test("a question held when the server restarts still goes once they leave, and only once", async () => {
   await status("blocked");
   await held(1);
-  const restart = async () => {
+  const restart = async (away = false) => {
     await s.stop();
     await s.start();
+    if (away) report({ atDesk: false, since: Date.now() });
     ext = new Extension(s);
     ext.snapshot.status = "blocked";
     await ext.connect();
@@ -176,4 +177,14 @@ test("a question held when the server restarts still goes once they leave, and o
   await Bun.sleep(100);
   expect(s.handle!.held()).toBe(0);
   expect(bodies).toHaveLength(1);
+
+  // Already away when the server is back: it goes at once, and the next restart doesn't repeat it.
+  await status("working");
+  await status("blocked");
+  await held(1);
+  await restart(true);
+  await until(() => bodies.length === 2, "push");
+  await restart(true);
+  await Bun.sleep(100);
+  expect(bodies).toHaveLength(2);
 });
