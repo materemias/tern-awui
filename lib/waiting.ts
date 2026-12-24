@@ -70,6 +70,8 @@ export type WaitingOptions = {
   changed(): void;
   /** These rows newly wait on the user. */
   onMe(fresh: OnMe[]): void;
+  /** Waits a previous server still had to announce (`OnMe` keys): news at the first look, if still on the user. */
+  owed?: ReadonlySet<string>;
   /** How long after a failed `list` a check retries it; `RETRY_MS` by default. */
   retryMs?: number;
   /** How long after the view file changes it is read, so a burst of writes shares one read; `WAITING_BATCH_MS` by default. */
@@ -85,6 +87,8 @@ export class WaitingWatch {
   private cli: string | null = null;
   /** The waits on the user at the last look; null before the first. */
   private known: Set<string> | null = null;
+  /** `options.owed` until the first look has taken them. */
+  owed: ReadonlySet<string>;
   private watcher: FSWatcher | null = null;
   private batch: Timer | null = null;
   /** The file as the running or last read saw it. */
@@ -98,6 +102,7 @@ export class WaitingWatch {
 
   constructor(private readonly options: WaitingOptions) {
     this.file = waitingViewFile(options.env, options.home);
+    this.owed = options.owed ?? new Set();
     void this.check();
   }
 
@@ -206,8 +211,9 @@ export class WaitingWatch {
       const last = this.held.available ? { onMe: this.held.onMe, rows: this.held.rows, ...(this.held.health && { health: this.held.health }) } : { onMe: 0, rows: [] };
       return this.hold({ available: true, ...last, error: "sterna_waiting.py list gave no answer" });
     }
-    const { keys, fresh } = newlyOnMe(view.rows, this.known);
+    const { keys, fresh } = newlyOnMe(view.rows, this.known, this.owed);
     this.known = keys;
+    this.owed = new Set();
     this.hold({ available: true, ...view });
     if (fresh.length) this.options.onMe(fresh);
   }

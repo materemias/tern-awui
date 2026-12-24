@@ -193,7 +193,7 @@ What it does protect against, and why, is in [how it works](docs/architecture.md
 - The server asks GitHub for the latest release twice a day; `TERN_AWUI_UPDATE_CHECK=off` stops it.
 - Tern's browser blocks show as a screenshot that refreshes every 10 seconds, not a live page; pages in a second Tern window and canvas blocks (whiteboards and plugin panels) don't show at all.
 - Waiting needs Sterna on the desktop.
-- Holding notifications while you are at the desktop works on macOS, Windows and Linux with GNOME or a Wayland desktop such as KDE Plasma; on other X11 desktops and Cinnamon every notification goes at once. `TERN_AWUI_NOTIFY=always` turns it off.
+- Holding notifications while you are at the desktop works on macOS, Windows and Linux with GNOME or a Wayland desktop such as KDE Plasma; on other X11 desktops, older Wayland ones and Cinnamon every notification goes at once. `TERN_AWUI_NOTIFY=always` turns it off.
 
 The details, per feature and omp version, are in [how it works](docs/architecture.md#limits).
 

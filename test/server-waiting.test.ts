@@ -30,7 +30,9 @@ else:
 describe("with the CLI", () => {
   const s = new Sandbox();
   // A view file change and the streams' recheck each wait out a batch: short ones keep the file quick.
-  s.timings = { stateBatchMs: 10, waitingBatchMs: 10 };
+  s.timings = { doneSettleMs: 10, stateBatchMs: 10, waitingBatchMs: 10 };
+  let report!: Parameters<NonNullable<Sandbox["presence"]>>[0];
+  s.presence = (r) => { report = r; return () => {}; };
   const stateDir = `${s.home}/state/sterna`;
   const cli = `${s.home}/fake/sterna_waiting.py`;
   const sent: { payload: Record<string, unknown>; options: RequestOptions }[] = [];
@@ -45,6 +47,7 @@ describe("with the CLI", () => {
   const argv = (): string[][] => readFileSync(`${s.home}/fake/argv`, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
   const acted = () => argv().filter((a) => a[0] !== "list");
   const waiting = async () => obj(await (await s.get("/api/waiting")).json());
+  const waitingEnv = { STERNA_WAITING: cli, XDG_STATE_HOME: `${s.home}/state` };
 
   beforeAll(async () => {
     mkdirSync(`${s.home}/fake`);
@@ -55,7 +58,7 @@ describe("with the CLI", () => {
     s.sendNotification = async (_sub: PushSubscription, payload: string, options: RequestOptions) => {
       sent.push({ payload: JSON.parse(payload), options });
     };
-    await s.start({ STERNA_WAITING: cli, XDG_STATE_HOME: `${s.home}/state` });
+    await s.start(waitingEnv);
     expect((await s.post("/api/push/subscribe", { endpoint: "https://push.test/a", keys: { p256dh: "k", auth: "a" } })).status).toBe(200);
     agent = new Extension(s);
     await agent.connect();
@@ -186,6 +189,66 @@ describe("with the CLI", () => {
     publish(view(session("closed", "on_me")));
     await until(() => sent.length === 1, "push");
     expect(sent[0].payload).toEqual({ title: "Session closed", body: "Needs you · w1", tag: "wclosed", url: "/#/waiting", badge: 0 });
+  });
+
+  test("a wait held at the desktop outlives the turn that finishes after it, until it is settled", async () => {
+    sent.length = 0;
+    const row = (ball: string) => publish(view(session(s.session, ball, { live: true, pane: 1 })));
+    report({ atDesk: true });
+    row("on_me");
+    await until(() => s.handle!.held() === 1, "held wait");
+    agent.report({ status: "idle" });
+    await until(() => s.handle!.held() === 2, "held finish");
+    // They saw the turn finish; the wait still needs them.
+    report({ atDesk: false, since: Date.now() + 1000 });
+    expect(sent.map((p) => p.payload.body)).toEqual(["Needs you · w1"]);
+
+    report({ atDesk: true });
+    row("on_machine");
+    await until(async () => (await waiting()).onMe === 0, "settled");
+    row("on_me");
+    await until(() => s.handle!.held() === 1, "held again");
+    row("on_machine");
+    await until(async () => (await waiting()).onMe === 0, "settled again");
+    report({ atDesk: false, since: 0 });
+    expect(sent).toHaveLength(1);
+  });
+
+  test("settling the newest of a session's held waits leaves the older one's text", async () => {
+    sent.length = 0;
+    const waits = (...ids: string[]) => publish(view(session("closed", "on_me", { waits: ids.map((id) => wait(id, "on_me")) })));
+    report({ atDesk: true });
+    waits("w1");
+    await until(() => s.handle!.held() === 1, "held wait");
+    waits("w1", "w2");
+    await until(async () => JSON.stringify(await waiting()).includes("about w2"), "second wait");
+    waits("w1");
+    await until(async () => !JSON.stringify(await waiting()).includes("about w2"), "second settled");
+    report({ atDesk: false, since: Date.now() });
+    expect(sent.map((p) => p.payload.body)).toEqual(["Needs you · w1"]);
+  });
+
+  test("a wait held when the server restarts still goes once they leave, and only once", async () => {
+    sent.length = 0;
+    report({ atDesk: true });
+    publish(view(session("closed", "on_me", { waits: [wait("w7", "on_me")] })));
+    await until(() => s.handle!.held() === 1, "held wait");
+    const restart = async () => {
+      await s.stop();
+      await s.start(waitingEnv);
+      await until(async () => (await waiting()).available, "first look");
+    };
+    await restart();
+    await until(() => s.handle!.held() === 1, "held again");
+    expect(sent).toEqual([]);
+    report({ atDesk: false, since: Date.now() });
+    expect(sent.map((p) => p.payload.body)).toEqual(["Needs you · w7"]);
+
+    await restart();
+    report({ atDesk: true });
+    await Bun.sleep(100);
+    expect(s.handle!.held()).toBe(0);
+    expect(sent).toHaveLength(1);
   });
 });
 

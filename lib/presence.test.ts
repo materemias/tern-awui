@@ -21,9 +21,11 @@ async function compositor(globals: Buffer[]) {
   const dir = mkdtempSync(join(tmpdir(), "presence-"));
   const path = join(dir, "wayland");
   const requests: [number, number, Buffer][] = [];
+  const sockets: Socket[] = [];
   const connected = Promise.withResolvers<Socket>();
   const asked = Promise.withResolvers<void>();
   const server: Server = createServer((socket) => {
+    sockets.push(socket);
     connected.resolve(socket);
     let pending = Buffer.alloc(0);
     socket.on("error", () => {});
@@ -43,14 +45,19 @@ async function compositor(globals: Buffer[]) {
   server.listen(path, listening.resolve);
   await listening.promise;
   cleanups.push(() => { server.close(); rmSync(dir, { recursive: true, force: true }); });
-  return { path, requests, socket: connected.promise, asked: asked.promise };
+  /** The session ends: nothing listens any more. */
+  const end = () => {
+    server.close();
+    for (const socket of sockets) socket.destroy();
+  };
+  return { path, requests, sockets, end, socket: connected.promise, asked: asked.promise };
 }
 
 /** Follows the compositor; `next` waits for the report after those already taken. */
 function follow(path: string) {
   const reports: Presence[] = [];
   let wake = () => {};
-  const closed = Promise.withResolvers<void>();
+  const closed = Promise.withResolvers<boolean>();
   cleanups.push(followIdle(path, 120_000, (p) => { reports.push(p); wake(); }, closed.resolve));
   const next = async () => {
     while (!reports.length) {
@@ -67,12 +74,13 @@ function follow(path: string) {
 const linux = test.skipIf(process.platform === "win32");
 
 describe("pollIdle", () => {
-  /** A desktop whose last input was at `input`; null while the system doesn't say. */
+  /** A desktop whose last input was at `input`, null while the system doesn't say; `reports` holds the changes. */
   const desktop = (start: number) => {
     jest.useFakeTimers({ now: start });
     cleanups.push(() => jest.useRealTimers());
     const d = { input: start as number | null, reads: 0, reports: [] as Presence[] };
-    cleanups.push(pollIdle(() => { d.reads++; return d.input === null ? null : Date.now() - d.input; }, 120_000, (p) => d.reports.push(p)));
+    const report = (p: Presence) => { if (p.atDesk !== d.reports.at(-1)?.atDesk) d.reports.push(p); };
+    cleanups.push(pollIdle(() => { d.reads++; return d.input === null ? null : Date.now() - d.input; }, 120_000, report));
     return d;
   };
 
@@ -101,19 +109,53 @@ describe("pollIdle", () => {
   });
 });
 
-// macOS and Windows never ask GNOME.
-test.skipIf(process.platform !== "linux")("GNOME, whose compositor has no idle notifications, is asked over D-Bus until it goes away", async () => {
-  const c = await compositor([global(1, "wl_seat", 9)]);
-  const bin = dirname(c.path);
-  // busctl prints a method's uint64 answer as "t <value>", and nothing without the service.
-  writeFileSync(join(bin, "busctl"), '#!/bin/sh\n[ "$7" = GetIdletime ] && exec /bin/cat "$0.out"\n', { mode: 0o755 });
-  writeFileSync(join(bin, "busctl.out"), "t 40\n");
-  const here = Promise.withResolvers<Presence>();
-  const gone = Promise.withResolvers<Presence>();
-  cleanups.push(watchDesk({ PATH: bin, WAYLAND_DISPLAY: c.path }, 300, (p) => (p.atDesk ? here : gone).resolve(p)));
-  expect(await here.promise).toEqual({ atDesk: true });
-  writeFileSync(join(bin, "busctl.out"), "");
-  expect((await gone.promise).atDesk).toBe(false);
+// macOS and Windows have neither.
+describe.skipIf(process.platform !== "linux")("watchDesk", () => {
+  /** Polls for what a file or socket brings: there is no promise for it. */
+  async function until(check: () => boolean) {
+    for (let i = 0; i < 400 && !check(); i++) await Bun.sleep(5);
+    expect(check()).toBe(true);
+  }
+
+  test("GNOME, whose compositor has no idle notifications, is asked over D-Bus until it goes away", async () => {
+    const c = await compositor([global(1, "wl_seat", 9)]);
+    const bin = dirname(c.path);
+    // busctl prints a method's uint64 answer as "t <value>", and nothing without the service.
+    writeFileSync(join(bin, "busctl"), '#!/bin/sh\n[ "$7" = GetIdletime ] && exec /bin/cat "$0.out"\n', { mode: 0o755 });
+    writeFileSync(join(bin, "busctl.out"), "t 40\n");
+    const reports: Presence[] = [];
+    cleanups.push(watchDesk({ PATH: bin, WAYLAND_DISPLAY: c.path }, 300, (p) => reports.push(p), 20));
+    await until(() => reports.length === 1);
+    expect(reports).toEqual([{ atDesk: true }]);
+    writeFileSync(join(bin, "busctl.out"), "");
+    await until(() => reports.length === 2);
+    expect(reports[1].atDesk).toBe(false);
+  });
+
+  test("a compositor that restarts isn't the user leaving; one that stays away is, as of the moment it went", async () => {
+    const c = await compositor([global(1, "wl_seat", 9), global(2, "ext_idle_notifier_v1", 2)]);
+    const reports: Presence[] = [];
+    cleanups.push(watchDesk({ PATH: dirname(c.path), WAYLAND_DISPLAY: c.path }, 120_000, (p) => reports.push(p), 20));
+    const asked = () => c.requests.filter(([object]) => object === 5).length;
+    await until(() => asked() === 1);
+    c.sockets[0].destroy();
+    await until(() => asked() === 2);
+    expect(reports).toEqual([{ atDesk: true }]);
+    c.end();
+    await until(() => reports.length === 2);
+    const left = reports[1];
+    if (left.atDesk) throw new Error("still at the desk");
+    // Not two minutes back: they may have used it until then.
+    expect(Date.now() - left.since).toBeLessThan(2000);
+  });
+
+  test("a desktop that can't tell counts as left, said once", async () => {
+    const c = await compositor([global(1, "wl_seat", 9)]);
+    const reports: Presence[] = [];
+    cleanups.push(watchDesk({ PATH: dirname(c.path), WAYLAND_DISPLAY: c.path }, 120_000, (p) => reports.push(p), 20));
+    await until(() => reports.length === 1);
+    expect(reports).toEqual([{ atDesk: false, since: 0 }]);
+  });
 });
 
 // Runs on CI's macOS and Windows machines: the real system call.
@@ -123,7 +165,7 @@ test.skipIf(process.platform !== "darwin" && process.platform !== "win32")("the 
   expect(idle).toBeGreaterThanOrEqual(0);
 });
 
-linux("at the desk until the compositor reports idle, back on input, away when the session ends", async () => {
+linux("at the desk until the compositor reports idle, and back on input", async () => {
   const c = await compositor([global(7, "wl_output", 4), global(11, "wl_seat", 9), global(21, "ext_idle_notifier_v1", 2)]);
   const f = follow(c.path);
   expect(await f.next()).toEqual({ atDesk: true });
@@ -143,22 +185,19 @@ linux("at the desk until the compositor reports idle, back on input, away when t
   socket.write(resumed.subarray(5));
   expect(await f.next()).toEqual({ atDesk: true });
   socket.destroy();
-  expect((await f.next()).atDesk).toBe(false);
-  await f.closed;
+  expect(await f.closed).toBe(true);
+  expect(f.reports).toEqual([]);
 });
 
-linux("a version 1 compositor gets the older request", async () => {
-  const c = await compositor([global(1, "wl_seat", 9), global(2, "ext_idle_notifier_v1", 1)]);
-  follow(c.path);
-  await c.asked;
-  expect(c.requests.at(-1)).toEqual([5, 1, words(6, 120_000, 4)]);
-});
-
-linux("a compositor without idle notifications, or none at all, never says at the desk", async () => {
-  const c = await compositor([global(1, "wl_seat", 9)]);
-  const without = follow(c.path);
-  await without.closed;
-  const missing = follow(`${c.path}-missing`);
-  await missing.closed;
-  expect([...without.reports, ...missing.reports]).toEqual([]);
+linux("a compositor without idle notifications, with the version a playing video holds off, one that garbles its list, or none at all, never says at the desk", async () => {
+  const without = await compositor([global(1, "wl_seat", 9)]);
+  const old = await compositor([global(1, "wl_seat", 9), global(2, "ext_idle_notifier_v1", 1)]);
+  // A global cut off after its name, and one whose string claims more than there is.
+  const short = await compositor([event(2, 0, words(1))]);
+  const lying = await compositor([event(2, 0, words(1, 4000, 0, 1))]);
+  for (const path of [without.path, old.path, short.path, lying.path, `${without.path}-missing`]) {
+    const f = follow(path);
+    expect(await f.closed).toBe(false);
+    expect(f.reports).toEqual([]);
+  }
 });

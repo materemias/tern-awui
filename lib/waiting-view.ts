@@ -352,29 +352,37 @@ export function groupRows(rows: WaitingRow[], query = ""): { ball: Ball; label: 
 /** The CLI's reason for a wait whose agent stopped to ask something: the ask the bridge reports as *blocked*. */
 const AGENT_ASKS = "agent asks a question";
 
-/** A row that newly waits on the user, and what its notification says. `asking`: all that's new is the agent's own question. */
-export type OnMe = { row: WaitingRow; text: string; asking: boolean };
+/**
+ * A row with waits on the user, what its notification says, and those waits' keys. `asking`: all
+ * of them are the agent's own question.
+ */
+export type OnMe = { row: WaitingRow; text: string; asking: boolean; keys: string[] };
+
+/** One wait on the user across views; a row on the user without a readable wait counts as one. */
+const waitKey = (row: WaitingRow, wait: Wait | null) => `${rowId(row)}\0${wait?.id ?? ""}`;
+const waitsOnMe = (row: WaitingRow): (Wait | null)[] => {
+  if (row.ball !== "on_me") return [];
+  const waits = row.waits.filter((w) => w.ball === "on_me");
+  return waits.length ? waits : [null];
+};
+
+/** What the row's waits on the user say, of those whose key `wanted` takes; null without one. */
+export function onMe(row: WaitingRow, wanted: (key: string) => boolean): OnMe | null {
+  const waits = waitsOnMe(row).filter((w) => wanted(waitKey(row, w)));
+  if (!waits.length) return null;
+  const other = waits.find((w) => w?.reason !== AGENT_ASKS);
+  const wait = other ?? waits[0];
+  return { row, text: wait?.reason || wait?.label || wait?.summary || row.line, asking: other === undefined, keys: waits.map((w) => waitKey(row, w)) };
+}
 
 /**
  * The rows with a wait on the user that `known` doesn't hold, and the waits on the user now, for
- * the next call. `known` null is the first look: what already waits is no news.
+ * the next call. `known` null is the first look: what already waits is no news, but for `owed`, the
+ * waits a previous server still had to announce.
  */
-export function newlyOnMe(rows: WaitingRow[], known: Set<string> | null): { keys: Set<string>; fresh: OnMe[] } {
-  const keys = new Set<string>();
-  const fresh: OnMe[] = [];
-  for (const row of rows) {
-    if (row.ball !== "on_me") continue;
-    const onMe = row.waits.filter((w) => w.ball === "on_me");
-    const added = (onMe.length ? onMe : [null]).filter((w) => {
-      const key = `${rowId(row)}\0${w?.id ?? ""}`;
-      keys.add(key);
-      return known !== null && !known.has(key);
-    });
-    if (!added.length) continue;
-    const other = added.find((w) => w?.reason !== AGENT_ASKS);
-    const wait = other ?? added[0];
-    fresh.push({ row, text: wait?.reason || wait?.label || wait?.summary || row.line, asking: other === undefined });
-  }
+export function newlyOnMe(rows: WaitingRow[], known: ReadonlySet<string> | null, owed: ReadonlySet<string> = new Set()): { keys: Set<string>; fresh: OnMe[] } {
+  const keys = new Set(rows.flatMap((row) => waitsOnMe(row).map((w) => waitKey(row, w))));
+  const fresh = rows.flatMap((row) => onMe(row, (key) => (known ? !known.has(key) : owed.has(key))) ?? []);
   return { keys, fresh };
 }
 

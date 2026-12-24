@@ -1,5 +1,5 @@
 // Whether the user is at the desktop. Linux: the compositor's idle notifications, through a minimal
-// Wayland client for `ext_idle_notifier_v1` (KWin, Sway, Hyprland, …) that opens no window and polls
+// Wayland client for `ext_idle_notifier_v1` version 2 (KWin and others) that opens no window and polls
 // nothing. GNOME, macOS and Windows only answer how long ago the last input was, so they are asked now
 // and then.
 import { dlopen } from "bun:ffi";
@@ -60,38 +60,37 @@ async function waylandSocket(env: Env): Promise<string | null> {
 
 /**
  * Follows one compositor until its connection ends: at the desk at first, away after `idleMs`
- * without input. Reports nothing when it can't tell. Returns the disconnect; `closed` runs once.
+ * without input. Reports nothing when it can't tell. Returns the disconnect; `closed` runs once,
+ * and says whether anything was reported.
  */
-export function followIdle(socketPath: string, idleMs: number, report: (p: Presence) => void, closed: () => void): () => void {
+export function followIdle(socketPath: string, idleMs: number, report: (p: Presence) => void, closed: (told: boolean) => void): () => void {
   const socket = createConnection(socketPath);
   let pending: Buffer = Buffer.alloc(0);
   let seat: number | null = null;
-  let notifier: { name: number; version: number } | null = null;
-  let atDesk = false;
+  let notifier: number | null = null;
+  let told = false;
 
-  const set = (next: boolean) => {
-    if (next === atDesk) return;
-    atDesk = next;
-    report(next ? { atDesk: true } : { atDesk: false, since: Date.now() - idleMs });
-  };
   const event = (object: number, opcode: number, args: Buffer) => {
     if (object === REGISTRY && opcode === 0) {
+      // Name, string (its length, then the padded bytes), version.
+      if (args.length < 8 || args.length < 12 + Math.ceil(args.readUInt32LE(4) / 4) * 4) return void socket.destroy();
       const length = args.readUInt32LE(4);
       const iface = args.toString("utf8", 8, 8 + length - 1);
       const name = args.readUInt32LE(0);
       if (iface === "wl_seat") seat ??= name;
-      else if (iface === "ext_idle_notifier_v1") notifier = { name, version: Math.min(2, args.readUInt32LE(args.length - 4)) };
+      // Version 1 heeds idle inhibitors: a playing video would keep someone at the desk who left.
+      else if (iface === "ext_idle_notifier_v1" && args.readUInt32LE(args.length - 4) >= 2) notifier = name;
     } else if (object === LISTED) {
-      if (seat === null || !notifier) return void socket.destroy();
-      // Version 2 can ignore idle inhibitors: a playing video doesn't mean someone is there.
-      const request = notifier.version >= 2 ? 2 : 1;
+      if (seat === null || notifier === null) return void socket.destroy();
       socket.write(Buffer.concat([
         message(REGISTRY, 0, u32(seat), text("wl_seat"), u32(1), u32(SEAT)),
-        message(REGISTRY, 0, u32(notifier.name), text("ext_idle_notifier_v1"), u32(notifier.version), u32(NOTIFIER)),
-        message(NOTIFIER, request, u32(IDLE), u32(idleMs), u32(SEAT)),
+        message(REGISTRY, 0, u32(notifier), text("ext_idle_notifier_v1"), u32(2), u32(NOTIFIER)),
+        // get_input_idle_notification: input alone counts.
+        message(NOTIFIER, 2, u32(IDLE), u32(idleMs), u32(SEAT)),
       ]));
-      set(true);
-    } else if (object === IDLE) set(opcode === 1);
+      told = true;
+      report({ atDesk: true });
+    } else if (object === IDLE) report(opcode === 1 ? { atDesk: true } : { atDesk: false, since: Date.now() - idleMs });
     else if (object === DISPLAY && opcode === 0) socket.destroy(); // a protocol error
   };
 
@@ -111,10 +110,7 @@ export function followIdle(socketPath: string, idleMs: number, report: (p: Prese
     }
   });
   socket.on("error", () => {}); // "close" follows
-  socket.on("close", () => {
-    set(false);
-    closed();
-  });
+  socket.on("close", () => closed(told));
   return () => void socket.destroy();
 }
 
@@ -146,25 +142,22 @@ export function idleReader(platform: NodeJS.Platform = process.platform): (() =>
 }
 
 /**
- * Follows `idle` as `followIdle` follows a compositor. At the desk it is read again only when the
- * user could first count as away; away, every `RETURN_POLL_MS`. Unknown (null) counts as away, and
- * ends it when there is a `closed` to call. Returns the stop.
+ * Follows `idle` as `followIdle` follows a compositor, reporting every read. At the desk it is read
+ * again only when the user could first count as away; away, every `RETURN_POLL_MS`. Unknown (null)
+ * ends it when there is a `closed` to call, else counts as away. Returns the stop.
  */
-export function pollIdle(idle: () => number | null | Promise<number | null>, idleMs: number, report: (p: Presence) => void, closed?: () => void): () => void {
-  let atDesk = false;
+export function pollIdle(idle: () => number | null | Promise<number | null>, idleMs: number, report: (p: Presence) => void, closed?: (told: boolean) => void): () => void {
+  let told = false;
   let stopped = false;
   let timer: Timer | undefined;
-  const take = (read: number | null) => {
+  const take = (ms: number | null) => {
     if (stopped) return;
-    const ms = read ?? idleMs;
-    const next = ms < idleMs;
-    const ended = read === null ? closed : undefined;
-    if (!ended) timer = setTimeout(check, next ? Math.ceil(idleMs - ms) : RETURN_POLL_MS);
-    if (next !== atDesk) {
-      atDesk = next;
-      report(next ? { atDesk: true } : { atDesk: false, since: Date.now() - ms });
-    }
-    ended?.();
+    if (ms === null && closed) return closed(told);
+    told = true;
+    const atDesk = ms !== null && ms < idleMs;
+    // Set first: the report may stop this.
+    timer = setTimeout(check, atDesk ? Math.ceil(idleMs - ms) : RETURN_POLL_MS);
+    report(atDesk ? { atDesk } : { atDesk, since: Date.now() - (ms ?? 0) });
   };
   const check = () => {
     const read = idle();
@@ -191,38 +184,48 @@ async function gnomeIdle(env: Env): Promise<number | null> {
 }
 
 /**
- * Reports each time the user comes to the desktop or leaves it (`idleMs` without input, or the
- * desktop session ended). Never reports where the desktop can't tell, such as X11 without GNOME.
+ * Reports where the user is once that is known, then each time they come to the desktop or leave it
+ * (`idleMs` without input, or the desktop session ended). A desktop that can't tell, such as X11
+ * without GNOME, counts as left. One that stops answering gets `graceMs` to come back, as a
+ * restarting compositor does.
  */
-export function watchDesk(env: Env, idleMs: number, report: (p: Presence) => void): () => void {
+export function watchDesk(env: Env, idleMs: number, report: (p: Presence) => void, graceMs = RETURN_POLL_MS): () => void {
+  let stopped = false;
+  let atDesk: boolean | undefined;
+  const tell = (p: Presence) => {
+    if (stopped || p.atDesk === atDesk) return;
+    atDesk = p.atDesk;
+    report(p);
+  };
   if (process.platform !== "linux") {
     try {
       const idle = idleReader();
-      if (idle) return pollIdle(idle, idleMs, report);
+      if (idle) return pollIdle(idle, idleMs, tell);
     } catch (error) {
       console.error("presence: can't read the desktop's idle time, notifications go at once", error);
     }
+    tell({ atDesk: false, since: 0 });
     return () => {};
   }
-  let stopped = false;
   let retry: Timer | undefined;
   let disconnect: (() => void) | undefined;
-  const again = () => {
-    if (!stopped) retry = setTimeout(connect, RETRY_MS);
+  /** When the desktop last stopped answering: whoever was there may have used it until then. */
+  let lostAt = 0;
+  const closed = (told: boolean) => {
+    if (stopped) return;
+    if (told) lostAt = Date.now();
+    else tell({ atDesk: false, since: lostAt });
+    retry = setTimeout(connect, told ? graceMs : RETRY_MS);
   };
   async function connect() {
     const path = await waylandSocket(env);
     if (stopped) return;
-    if (!path) return gnome();
-    let told = false;
-    disconnect = followIdle(path, idleMs, (p) => {
-      told = true;
-      if (!stopped) report(p);
-    }, () => (told ? again() : gnome()));
+    if (path) disconnect = followIdle(path, idleMs, tell, (told) => (told ? closed(told) : gnome()));
+    else gnome();
   }
   /** A desktop that isn't GNOME ends this at the first read. */
   function gnome() {
-    if (!stopped) disconnect = pollIdle(() => gnomeIdle(env), idleMs, report, again);
+    if (!stopped) disconnect = pollIdle(() => gnomeIdle(env), idleMs, tell, closed);
   }
   void connect();
   return () => {

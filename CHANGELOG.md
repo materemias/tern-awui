@@ -5,6 +5,8 @@
 ### Features
 
 - Notifications wait while you use the desktop and reach the phone once you leave it.
+- Leaving the desktop sends each question still open, and only the turns that ended after you left.
+- A question held at the desktop still reaches the phone after a server restart.
 
 ## 0.18.0 (2026-12-24)
 

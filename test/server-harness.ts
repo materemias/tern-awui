@@ -75,7 +75,8 @@ export class Sandbox {
     // NUL-delimited arguments and an extra NUL between calls preserve multiline text.
     writeFileSync(`${this.home}/bin/tern`, `#!/bin/bash
 case "$1" in
-  ls) cat "$TERN_FAKE_DIR/tree.json" ;;
+  # A test's hold file keeps \`ls\` waiting; ls-held says one does.
+  ls) while [ -f "$TERN_FAKE_DIR/hold" ]; do : > "$TERN_FAKE_DIR/ls-held"; sleep 0.01; done; cat "$TERN_FAKE_DIR/tree.json" ;;
   plugin) if [ -f "$TERN_FAKE_DIR/plugins.json" ]; then cat "$TERN_FAKE_DIR/plugins.json"; else printf '{"plugins":[]}'; fi ;;
   capture) if [ "$3" = --surfaces ] && [ -f "$TERN_FAKE_DIR/surfaces" ]; then cat "$TERN_FAKE_DIR/surfaces"; else printf '<pre>terminal output</pre>'; fi ;;
   events) exec /usr/bin/tail --pid="$PPID" --sleep-interval=0.05 -n +1 -F "$TERN_FAKE_DIR/events" ;;

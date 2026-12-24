@@ -39,7 +39,7 @@ import { plainText, vapidSubject } from "./lib/push";
 import { voiceContext } from "./lib/voice-context";
 import { WAITING_BATCH_MS, WaitingWatch } from "./lib/waiting";
 import { companions } from "./lib/companions";
-import { blockOf, rowId, WAITING_ACTIONS, type OnMe } from "./lib/waiting-view";
+import { blockOf, onMe, rowId, WAITING_ACTIONS, type OnMe } from "./lib/waiting-view";
 import { writePrivateFile } from "./lib/private-file";
 import { callRefusal, clockTime, DEFAULT_CALL_RULES, isMissedOutcome, MISSED_KEEP_MS, MISSED_MAX, parseCallHistory, parseCallRules, parseMissedCalls, withCall, type MissedCall, type MissedCallView } from "./lib/call-rules";
 import { fcmSender, parseServiceAccount, type FcmMessage, type FcmSend } from "./lib/fcm";
@@ -138,7 +138,8 @@ export type ServerOptions = {
   latestRelease?: () => Promise<Release>;
   /**
    * Reports when the user comes to the desktop or leaves it, and returns its stop; until the first
-   * report they count as away. The desktop's idle state by default, none with `TERN_AWUI_NOTIFY=always`.
+   * report they count as away, unless the last server left something held. The desktop's idle state
+   * by default, none with `TERN_AWUI_NOTIFY=always`.
    */
   presence?: (report: (p: Presence) => void) => () => void;
 };
@@ -150,6 +151,8 @@ export type ServerHandle = {
   port: number;
   /** Allowed Tailscale logins; empty: no login check. */
   allow: string[];
+  /** How many notifications wait for the user to leave the desktop. */
+  held(): number;
   /** Closes the listener, streams and bridges and stops following Tern. */
   stop(): Promise<void>;
 };
@@ -242,11 +245,16 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
   /** Tells every subscribed browser and every phone with the tern-awui+ app that a session finished a turn or waits on the user. */
   async function pushStatus(pane: string, kind: "done" | "blocked", sessionId: string) {
     if (!notifiable()) return;
+    const spell = bridges.get(pane)?.state.since;
+    const marked = unseen.has(pane);
     const item = await findItem(pane);
     if (stopped) return;
     const title = sessionTitle(item);
     const entries = sessionId ? ((await readChat(sessionId, 20, item?.cwd))?.entries ?? []) : [];
     if (stopped) return;
+    // Overtaken while this read: the question was answered, or the finished session worked on or opened.
+    const now = bridges.get(pane)?.state;
+    if (kind === "blocked" ? now?.status !== "blocked" : now?.since !== spell || (marked && !unseen.has(pane))) return;
     // As the row: the open question first, then the tool approval, then the reply.
     const last = kind === "blocked" ? entries.findLast((e) => e.role === "ask") : undefined;
     const ask = last?.role === "ask" && last.answer === null ? last : null;
@@ -256,9 +264,14 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
       ? ask.question
       : approval ? approvalQuestion(approval) : said?.role === "assistant" ? plainText(said.text) : "";
     const body = `${kind === "blocked" ? "Needs you" : "Finished"}${detail ? ` · ${detail.trim().slice(0, 160)}` : ""}`;
+    // An open question is news whenever they leave, a finish only when the turn ended after they left.
+    const still = (left: number) => {
+      const s = bridges.get(pane)?.state;
+      return kind === "blocked" ? s?.status === "blocked" : s?.status === "idle" && s.since >= left;
+    };
     // `badge`: the app icon's count of unseen updates, set by the service worker while the app is closed.
-    const still = kind === "blocked" ? () => bridges.get(pane)?.state.status === "blocked" : (since: number, at: number) => at >= since;
-    await notifyAll({ title, body, block: pane, badge: unseen.size }, still);
+    const note: Note = { title, body, block: pane, badge: unseen.size };
+    await notifyAll(note, `${kind} ${pane}`, { news: (left) => (still(left) ? note : null), ...(kind === "blocked" && { ask: [pane, sessionId] }) });
   }
 
   /**
@@ -266,27 +279,70 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
    * one without a pane to open brings its own `tag` and `url`.
    */
   type Note = { title: string; body: string; badge: number } & ({ block: string } | { tag: string; url: string });
+  const noteTag = (note: Note) => ("block" in note ? `b${note.block}` : note.tag);
   /** FCM reaches the tern-awui+ app: a phone registered and a usable service account. */
   const fcmReady = () => callDevices().length > 0 && serviceAccount() !== null;
   const notifiable = () => pushSubs.size > 0 || fcmReady();
 
   /** At the desktop, as `presence` last said. */
   let atDesk = false;
+  /** A notification held while the user is at the desktop. */
+  type Held = {
+    /** What it says to a user who left at `left`; null when it is no news any more. */
+    news: (left: number) => Note | null;
+    /** An open question's pane and session, or the waits' keys (`OnMe`): what a restart finds it again by. */
+    ask?: [pane: string, sessionId: string];
+    waits?: string[];
+  };
   /**
-   * Whether a held notification is still news to a user who left at `since`; it was held at `at`. A
-   * finished turn they were still around for isn't; a question still open is.
+   * Oldest first, by kind and pane (or Waiting row): the newest of each kind for a session, as a
+   * later finish must not replace a question or wait that is still open.
    */
-  type Still = (since: number, at: number) => boolean;
-  /** Notifications the user was at the desktop for, the newest of each session. */
-  const heldNotes = new Map<string, { note: Note; at: number; still: Still }>();
+  const heldNotes = new Map<string, Held>();
+
+  /**
+   * The questions and waits held, for the next server: a restart must not lose what the user still
+   * has to hear of. Only these, as announcing every open question again would repeat those sent.
+   */
+  const HELD_FILE = join(CONFIG_DIR, "held.json");
+  /** The last server's held questions, by pane, until that pane's omp connects; the waits go to `WaitingWatch`. */
+  const owedAsks = new Map<string, string>();
+  const owedWaits = new Set<string>();
+  if (existsSync(HELD_FILE))
+    try {
+      const saved = obj(JSON.parse(readFileSync(HELD_FILE, "utf8")));
+      for (const ask of arr(saved.asks).map(arr)) owedAsks.set(str(ask[0]), str(ask[1]));
+      for (const key of arr(saved.waits)) owedWaits.add(str(key));
+    } catch {
+      console.error(`${HELD_FILE} is unreadable: notifications held before the restart are lost`);
+    }
+  function saveHeld() {
+    const asks = new Map([...owedAsks, ...[...heldNotes.values()].flatMap((h) => (h.ask ? [h.ask] : []))]);
+    const waits = new Set([...waiting.owed, ...[...heldNotes.values()].flatMap((h) => h.waits ?? [])]);
+    try {
+      writePrivateFile(HELD_FILE, JSON.stringify({ asks: [...asks], waits: [...waits] }));
+    } catch (error) {
+      console.error("couldn't save the held notifications", error);
+    }
+  }
+  /** A pane's omp connected: the question the last server held for it is announced now, if still open. */
+  function resumeAsk(pane: string, state: BridgeState) {
+    const session = owedAsks.get(pane);
+    if (session === undefined) return;
+    owedAsks.delete(pane);
+    if (state.status === "blocked" && state.sessionId === session) void pushStatus(pane, "blocked", session).catch((error) => console.error("push failed", error));
+    else saveHeld();
+  }
 
   /**
    * Delivers one notification to every subscribed browser (Web Push) and every phone with the
-   * tern-awui+ app (FCM), or holds it while the user is at the desktop.
+   * tern-awui+ app (FCM), or holds it as `key` while the user is at the desktop.
    */
-  async function notifyAll(note: Note, still: Still) {
-    if (atDesk) heldNotes.set("block" in note ? note.block : note.tag, { note, at: Date.now(), still });
-    else await deliver(note);
+  async function notifyAll(note: Note, key: string, held: Held) {
+    if (!atDesk) return deliver(note);
+    heldNotes.delete(key);
+    heldNotes.set(key, held);
+    if (held.ask || held.waits) saveHeld();
   }
   async function deliver(note: Note) {
     await Promise.all([pushAll(JSON.stringify(note)), notifyDevices(note)]);
@@ -294,12 +350,16 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
 
   function onPresence(p: Presence) {
     atDesk = p.atDesk;
-    if (p.atDesk) return;
-    const held = [...heldNotes.values()];
+    if (p.atDesk || !heldNotes.size) return;
+    // One per session, as on the phone: the newest that is still news.
+    const due = new Map<string, Note>();
+    for (const { news } of heldNotes.values()) {
+      const note = news(p.since);
+      if (note) due.set(noteTag(note), note);
+    }
     heldNotes.clear();
-    for (const { note, at, still } of held)
-      if ((!("block" in note) || unseen.has(note.block)) && still(p.since, at))
-        void deliver({ ...note, badge: unseen.size }).catch((error) => console.error("push failed", error));
+    saveHeld();
+    for (const note of due.values()) void deliver({ ...note, badge: unseen.size }).catch((error) => console.error("push failed", error));
   }
 
   /**
@@ -310,7 +370,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
   async function notifyDevices(note: Note) {
     if (!fcmReady()) return;
     const devices = callDevices();
-    const opens = "block" in note ? { tag: `b${note.block}`, url: `/#/b/${note.block}` } : { tag: note.tag, url: note.url };
+    const opens = { tag: noteTag(note), url: "block" in note ? `/#/b/${note.block}` : note.url };
     const { error } = await messageDevices(devices, { data: { type: "notify", title: note.title, body: note.body, ...opens }, ttlSeconds: 900 }).catch((e: unknown) => ({ error: String(e) }));
     if (error) console.error("notify: couldn't reach a phone", error);
   }
@@ -320,6 +380,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
    * PWA's page closes the browser's (web/hooks.ts).
    */
   function markSeen(pane: string): boolean {
+    heldNotes.delete(`done ${pane}`);
     if (!unseen.delete(pane)) return false;
     invalidateState();
     if (fcmReady())
@@ -359,13 +420,26 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     const found = fresh.map((f) => ({ ...f, block: blockOf(items, f.row)?.block ?? null }));
     for (const { block } of found) if (block) markUnseen(block, "blocked");
     if (!notifiable()) return;
+    /** The agent's own question, which the blocked status announced. */
+    const announced = ({ asking }: OnMe, block: string | null) => asking && block !== null && bridges.get(block)?.state.status === "blocked";
+    const noteOf = ({ row, text }: OnMe, block: string | null): Note => {
+      const opens = block ? { block } : { tag: `w${rowId(row)}`, url: "/#/waiting" };
+      return { title: row.title, body: `Needs you · ${text.slice(0, 160)}`, ...opens, badge: unseen.size };
+    };
     await Promise.all(
       found
-        .filter(({ asking, block }) => !(asking && block && bridges.get(block)?.state.status === "blocked"))
-        .map(({ row, text, block }) => {
-          const opens = block ? { block } : { tag: `w${rowId(row)}`, url: "/#/waiting" };
-          const still = () => waiting.held.available && waiting.held.rows.some((r) => r.ball === "on_me" && rowId(r) === rowId(row));
-          return notifyAll({ title: row.title, body: `Needs you · ${text.slice(0, 160)}`, ...opens, badge: unseen.size }, still);
+        .filter((f) => !announced(f, f.block))
+        .map((f) => {
+          const id = rowId(f.row);
+          const key = `wait ${id}`;
+          // The row's waits held before stay with it: settling the newest leaves the others open.
+          const waits = new Set([...(heldNotes.get(key)?.waits ?? []), ...f.keys]);
+          const news = () => {
+            const row = waiting.held.available ? waiting.held.rows.find((r) => rowId(r) === id) : undefined;
+            const now = row ? onMe(row, (k) => waits.has(k)) : null;
+            return now && !announced(now, f.block) ? noteOf(now, f.block) : null;
+          };
+          return notifyAll(noteOf(f, f.block), key, { news, waits: [...waits] });
         }),
     );
   }
@@ -1376,6 +1450,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     const open = new Set([...groups.values()].flatMap((items) => items.map((i) => i.block)));
     if (!ls.error && Array.isArray(tree.sessions)) {
       for (const pane of unseen.keys()) if (!open.has(pane)) markSeen(pane);
+      for (const pane of owedAsks.keys()) if (!open.has(pane)) owedAsks.delete(pane);
       forgetRepos(new Set(cwds));
     }
     // Newest activity first, within projects and between them.
@@ -1469,6 +1544,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     run: (argv) => commandOutput(["python3", ...argv], WAITING_TIMEOUT_MS),
     changed: wakeStreams,
     onMe: (fresh) => void notifyWaiting(fresh).catch((error) => console.error("push failed", error)),
+    owed: owedWaits,
     batchMs: timings.waitingBatchMs,
   });
 
@@ -1476,6 +1552,8 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
   if (env.TERN_AWUI_UPDATE_CHECK !== "off") updates.start();
 
   const presence = options.presence ?? (env.TERN_AWUI_NOTIFY === "always" ? null : (report: (p: Presence) => void) => watchDesk(env, AWAY_AFTER_MS, report));
+  // What the last server held waits for the first report: the user may still be at the desktop.
+  if (presence && (owedAsks.size || owedWaits.size)) atDesk = true;
   const stopPresence = presence?.(onPresence);
 
   /** The running `tern events`, killed by `stop`. */
@@ -3215,6 +3293,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
           if (!changedSession && before.status && before.status !== status) onStatusChange(pane, before.status, status, b.state.sessionId);
           // A fresh connection (or session) that is already blocked: its question, without announcing it again.
           else if ((changedSession || !before.status) && status === "blocked") void noteAsk(pane, b.state.sessionId);
+          if (!before.status) resumeAsk(pane, b.state);
           notifyBridge(pane);
           if (typeof msg.seq === "number") {
             b.waiting.get(msg.seq)?.(msg);
@@ -3232,7 +3311,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     void stop();
     throw err;
   }
-  return { port: server.port!, allow: ALLOW, stop };
+  return { port: server.port!, allow: ALLOW, held: () => heldNotes.size, stop };
 }
 
 if (import.meta.main) {
