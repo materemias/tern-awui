@@ -13,6 +13,7 @@
 - A cold start fetches the app's code in one round trip fewer.
 - Resuming a closed session opens its pane when that pane is parked.
 - Photos picked in the Android app attach to the prompt, one or several at a time.
+- A stretch right after a label ending in a colon shows its text open, not a lone label.
 
 ### Internal
 

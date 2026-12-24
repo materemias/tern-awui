@@ -10,7 +10,7 @@
         "highlight.js": "^11.12.0",
         "marked": "^18.1.0",
         "mermaid": "^12.1.0",
-        "omp-stretch": "github:materemias/omp-stretch#v0.10.0",
+        "omp-stretch": "github:materemias/omp-stretch#v0.11.0",
         "preact": "^11.0.1",
         "web-push": "^3.6.7",
       },
@@ -311,7 +311,7 @@
 
     "ms": ["ms@2.1.3", "", {}, "sha512-6FlzubTLZG3J2a/NVCAleEhjzq5oxgHyaCU9yYXvcLsvoVaHJq/s5xXI6/XXP6tz7R9xAOtHnSO/tXtF3WRTlA=="],
 
-    "omp-stretch": ["omp-stretch@github:materemias/omp-stretch#ec65558", {}, "materemias-omp-stretch-ec65558", "sha512-mzYQ/EfNAVntEcJ15LK2+1jHizTm4oxz3iP9jK7TYmlitjWqc2QyreU40i0gXxidBfRBdVWmtXn/9La6o7OUyQ=="],
+    "omp-stretch": ["omp-stretch@github:materemias/omp-stretch#d53bbc0", {}, "materemias-omp-stretch-d53bbc0", "sha512-JFq0EUocG5Sd5GZL/nreP6/E0BTJANxXgX7qjsZRXDWKR3HPJKDb9YTE7zMbvyK8Z4gUtK+9jP8wXDdm0p659g=="],
 
     "package-manager-detector": ["package-manager-detector@1.9.0", "", {}, "sha512-zAMfbta9nPA8AKkA4WdmNAT8R8s6Dk0/xwPsqNnRidMFcLo1YkLuPDTgs2f64XdzS8vbLNnoJ+uUIkgbz7oRHA=="],
 
