@@ -46,6 +46,7 @@ import { fcmSender, parseServiceAccount, type FcmMessage, type FcmSend } from ".
 import { ANDROID_PACKAGE, firebaseOptions } from "./lib/firebase-config";
 import { CONTINUE_AFTER_MS, CONTINUE_TEXT, limitKind, resetFromMessage, resetFromUsage, type LimitView } from "./lib/usage-limit";
 import { githubRelease, UpdateCheck, type Release, type Update } from "./lib/update-check";
+import { watchDesk, type Presence } from "./lib/presence";
 import { version as VERSION } from "./package.json";
 
 const DOC_MAX_BYTES = 512 * 1024;
@@ -82,6 +83,8 @@ const VOICE_CONTEXT_MS = 1000;
 const MAX_SDP = 64 * 1024;
 /** A finish is reported only if the session stays idle this long (no follow-up turn). */
 const DONE_SETTLE_MS = 3000;
+/** No keyboard or mouse input for this long: the user has left the desktop, and held notifications go out. */
+const AWAY_AFTER_MS = 2 * 60_000;
 /** `TERN_AWUI_PROJECTS` gets this long to print its folders. */
 const PROJECTS_TIMEOUT_MS = 5000;
 /** How often a park or unpark rechecks Tern's list for the moved pane, ten times. */
@@ -133,6 +136,11 @@ export type ServerOptions = {
   timings?: Partial<ServerTimings>;
   /** Asks for tern-awui's latest release; GitHub's by default, none with `TERN_AWUI_UPDATE_CHECK=off`. */
   latestRelease?: () => Promise<Release>;
+  /**
+   * Reports when the user comes to the desktop or leaves it, and returns its stop; until the first
+   * report they count as away. The desktop's idle state by default, none with `TERN_AWUI_NOTIFY=always`.
+   */
+  presence?: (report: (p: Presence) => void) => () => void;
 };
 
 /** The waits a test may shorten so it doesn't sit through production's. */
@@ -249,7 +257,8 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
       : approval ? approvalQuestion(approval) : said?.role === "assistant" ? plainText(said.text) : "";
     const body = `${kind === "blocked" ? "Needs you" : "Finished"}${detail ? ` · ${detail.trim().slice(0, 160)}` : ""}`;
     // `badge`: the app icon's count of unseen updates, set by the service worker while the app is closed.
-    await notifyAll({ title, body, block: pane, badge: unseen.size });
+    const still = kind === "blocked" ? () => bridges.get(pane)?.state.status === "blocked" : (since: number, at: number) => at >= since;
+    await notifyAll({ title, body, block: pane, badge: unseen.size }, still);
   }
 
   /**
@@ -261,9 +270,36 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
   const fcmReady = () => callDevices().length > 0 && serviceAccount() !== null;
   const notifiable = () => pushSubs.size > 0 || fcmReady();
 
-  /** Delivers one notification to every subscribed browser (Web Push) and every phone with the tern-awui+ app (FCM). */
-  async function notifyAll(note: Note) {
+  /** At the desktop, as `presence` last said. */
+  let atDesk = false;
+  /**
+   * Whether a held notification is still news to a user who left at `since`; it was held at `at`. A
+   * finished turn they were still around for isn't; a question still open is.
+   */
+  type Still = (since: number, at: number) => boolean;
+  /** Notifications the user was at the desktop for, the newest of each session. */
+  const heldNotes = new Map<string, { note: Note; at: number; still: Still }>();
+
+  /**
+   * Delivers one notification to every subscribed browser (Web Push) and every phone with the
+   * tern-awui+ app (FCM), or holds it while the user is at the desktop.
+   */
+  async function notifyAll(note: Note, still: Still) {
+    if (atDesk) heldNotes.set("block" in note ? note.block : note.tag, { note, at: Date.now(), still });
+    else await deliver(note);
+  }
+  async function deliver(note: Note) {
     await Promise.all([pushAll(JSON.stringify(note)), notifyDevices(note)]);
+  }
+
+  function onPresence(p: Presence) {
+    atDesk = p.atDesk;
+    if (p.atDesk) return;
+    const held = [...heldNotes.values()];
+    heldNotes.clear();
+    for (const { note, at, still } of held)
+      if ((!("block" in note) || unseen.has(note.block)) && still(p.since, at))
+        void deliver({ ...note, badge: unseen.size }).catch((error) => console.error("push failed", error));
   }
 
   /**
@@ -328,7 +364,8 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
         .filter(({ asking, block }) => !(asking && block && bridges.get(block)?.state.status === "blocked"))
         .map(({ row, text, block }) => {
           const opens = block ? { block } : { tag: `w${rowId(row)}`, url: "/#/waiting" };
-          return notifyAll({ title: row.title, body: `Needs you · ${text.slice(0, 160)}`, ...opens, badge: unseen.size });
+          const still = () => waiting.held.available && waiting.held.rows.some((r) => r.ball === "on_me" && rowId(r) === rowId(row));
+          return notifyAll({ title: row.title, body: `Needs you · ${text.slice(0, 160)}`, ...opens, badge: unseen.size }, still);
         }),
     );
   }
@@ -1437,6 +1474,9 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
 
   const updates = new UpdateCheck({ version: VERSION, latest: options.latestRelease ?? githubRelease, changed: invalidateState });
   if (env.TERN_AWUI_UPDATE_CHECK !== "off") updates.start();
+
+  const presence = options.presence ?? (env.TERN_AWUI_NOTIFY === "always" ? null : (report: (p: Presence) => void) => watchDesk(env, AWAY_AFTER_MS, report));
+  const stopPresence = presence?.(onPresence);
 
   /** The running `tern events`, killed by `stop`. */
   let ternEvents: Subprocess | null = null;
@@ -2995,6 +3035,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     historyWatcher?.close();
     waiting.stop();
     updates.stop();
+    stopPresence?.();
     distWatcher?.close();
     callConfigWatcher?.close();
     for (const finish of [...openStreams]) finish();

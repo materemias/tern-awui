@@ -135,18 +135,20 @@ EOF
   timings?: ServerOptions["timings"];
   /** The latest tern-awui release an in-process server learns of; without it, no update check runs. */
   latestRelease?: ServerOptions["latestRelease"];
+  /** Says when the user is at the desktop, for an in-process server; without it, every notification goes at once. */
+  presence?: ServerOptions["presence"];
   /** The in-process server, while it runs. */
   handle?: ServerHandle;
 
-  /** The server's environment: this sandbox's HOME, fake tern/omp first on PATH, two allowed logins, no update check. */
+  /** The server's environment: this sandbox's HOME, fake tern/omp first on PATH, two allowed logins, no update check, no look at the real desktop. */
   env(extraEnv: Record<string, string> = {}): Record<string, string> {
     return isolatedEnv(this.home, { PATH: `${this.home}/bin:${process.env.PATH}`, TERN_FAKE_DIR: this.home,
-      TERN_AWUI_ALLOW: ` ${this.login}, second@example.test `, TERN_AWUI_UPDATE_CHECK: this.latestRelease ? "on" : "off", ...extraEnv });
+      TERN_AWUI_ALLOW: ` ${this.login}, second@example.test `, TERN_AWUI_UPDATE_CHECK: this.latestRelease ? "on" : "off", TERN_AWUI_NOTIFY: "always", ...extraEnv });
   }
 
   async start(extraEnv: Record<string, string> = {}) {
     if (this.subprocess || this.server !== DEFAULT_SERVER) return this.spawn(extraEnv);
-    this.handle = startServer({ env: this.env({ TERN_AWUI_PORT: "0", ...extraEnv }), home: this.home, dist: this.dist, sendNotification: this.sendNotification, sendFcm: this.sendFcm, continueAfterMs: this.continueAfterMs, now: this.now, timings: this.timings, latestRelease: this.latestRelease });
+    this.handle = startServer({ env: this.env({ TERN_AWUI_PORT: "0", ...extraEnv }), home: this.home, dist: this.dist, sendNotification: this.sendNotification, sendFcm: this.sendFcm, continueAfterMs: this.continueAfterMs, now: this.now, timings: this.timings, latestRelease: this.latestRelease, presence: this.presence });
     this.base = `http://127.0.0.1:${this.handle.port}`;
   }
 

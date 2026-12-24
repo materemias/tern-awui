@@ -25,7 +25,7 @@ I built it for how I work. Tern stays open on the desktop, tern-awui sits next t
 - **Stretchtext.** With [omp-stretch](https://github.com/materemias/omp-stretch), replies open as their gist and a tap grows the detail, in sync with the Tern pane.
 - **Talk to omp.** The microphone button starts omp's live voice mode, a short beep says when it listens, and the voice hands coding work to the session. A black screen keeps the microphone on in your pocket.
 - **omp can call you.** An agent with an emergency rings your Android phone ([more below](#omp-can-call-you)).
-- **Notifications.** A push when a session finishes or needs you, and an unread count on the app icon.
+- **Notifications.** A push when a session finishes or needs you, and an unread count on the app icon. While you use the desktop they wait: two minutes after your last key press or mouse move, the phone gets what is still news.
 - **Waiting.** With [Sterna](https://github.com/materemias/sterna), the sessions you set aside in Tern, grouped by who holds the next step, with **Done** and **Snooze**.
 - **And more.** Model, effort and role switching, the context gauge, rewind, `/btw` and the steers it sends, subagents, swiping between sessions, pinch and double-tap zoom on images, sharing from other Android apps, continuing after a usage limit resets, plain terminals, Tern notes and screenshots of Tern's browser blocks. A dot on **About** says when a newer tern-awui is out. [How it works](docs/architecture.md#features-in-detail) has every feature in detail.
 
@@ -193,6 +193,7 @@ What it does protect against, and why, is in [how it works](docs/architecture.md
 - The server asks GitHub for the latest release twice a day; `TERN_AWUI_UPDATE_CHECK=off` stops it.
 - Tern's browser blocks show as a screenshot that refreshes every 10 seconds, not a live page; pages in a second Tern window and canvas blocks (whiteboards and plugin panels) don't show at all.
 - Waiting needs Sterna on the desktop.
+- Holding notifications while you are at the desktop works on macOS, Windows and Linux with GNOME or a Wayland desktop such as KDE Plasma; on other X11 desktops and Cinnamon every notification goes at once. `TERN_AWUI_NOTIFY=always` turns it off.
 
 The details, per feature and omp version, are in [how it works](docs/architecture.md#limits).
 
