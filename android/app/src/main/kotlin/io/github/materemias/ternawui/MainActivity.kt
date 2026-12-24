@@ -425,8 +425,18 @@ class MainActivity : Activity() {
     @Deprecated("Activity result API needs AndroidX Activity")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode != REQ_FILE) return super.onActivityResult(requestCode, resultCode, data)
-        fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data))
+        fileCallback?.onReceiveValue(pickedFiles(resultCode, data))
         fileCallback = null
+    }
+
+    /**
+     * What the file chooser returned, null when nothing. A chooser that allows several files may return
+     * them, even a single one (Android's photo picker), only as clip data, which `parseResult` ignores.
+     */
+    private fun pickedFiles(resultCode: Int, data: Intent?): Array<Uri>? {
+        val clip = data?.clipData?.takeIf { resultCode == RESULT_OK }
+        val uris = (0 until (clip?.itemCount ?: 0)).mapNotNull { clip?.getItemAt(it)?.uri }
+        return if (uris.isEmpty()) WebChromeClient.FileChooserParams.parseResult(resultCode, data) else uris.toTypedArray()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
