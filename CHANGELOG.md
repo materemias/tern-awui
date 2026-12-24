@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.18.0 (2026-12-24)
+
 ### Features
 
 - Files and notes can be parked and unparked from the phone, with Tern 1.0.2 or newer.
