@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.19.0 (2026-12-28)
+
 ### Features
 
 - Notifications wait while you use the desktop and reach the phone once you leave it.
