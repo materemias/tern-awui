@@ -37,6 +37,7 @@ function item(jobs: Job[]): Item {
     status: "working",
     since: NOW,
     starting: false,
+    hibernated: false,
     doc: null,
     page: null,
     unseen: null,

@@ -321,7 +321,7 @@ export function Composer({
   const a = item?.agent;
   // omp still starting: its prompt can be written but not sent, and it is no shell to type into.
   const starting = !!item?.starting;
-  const terminal = !!item && !a && !item.live && !starting;
+  const terminal = !!item && !a && !item.live && !starting && !item.hibernated;
   // Nothing to send to until the pane is known and its omp is up.
   const unready = !item || starting;
 
@@ -627,7 +627,7 @@ export function Composer({
           ref={area}
           rows={1}
           placeholder={
-            starting ? "omp is starting… write your prompt" : terminal ? "Type into the terminal" : working ? "Steer the agent…" : "Ask for changes or send a follow-up"
+            starting ? "omp is starting… write your prompt" : terminal ? "Type into the terminal" : working ? "Steer the agent…" : item?.hibernated ? "Hibernated: a message wakes it" : "Ask for changes or send a follow-up"
           }
           autoCapitalize={terminal ? "off" : undefined}
           autoCorrect={terminal ? "off" : undefined}
@@ -792,6 +792,7 @@ export function Composer({
           roles={roles}
           current={item?.live ?? null}
           bridged={live}
+          hibernated={!!item?.hibernated}
           send={send}
           onClose={() => setSheet(false)}
           onCycle={async () => {

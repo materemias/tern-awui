@@ -932,7 +932,7 @@ export class DemoServer {
   private open(cwd: string, ternSession: string, title: string, resumed: string | null = null): Session {
     const block = String(this.nextBlock++);
     const project = this.sessions.find((s) => s.item.cwd === cwd)?.item.project ?? cwd.split("/").filter(Boolean).at(-1) ?? "home";
-    const item: Item = { block, icon: null, tag: null, title, cwd, project, branch: "main", agent: null, live: null, status: null, starting: true, since: this.clock.now(), doc: null, page: null, unseen: null, parked: false, ternSession, activity: null, stranded: false };
+    const item: Item = { block, icon: null, tag: null, title, cwd, project, branch: "main", agent: null, live: null, status: null, starting: true, hibernated: false, since: this.clock.now(), doc: null, page: null, unseen: null, parked: false, ternSession, activity: null, stranded: false };
     const s: Session = { ...fresh({ item, chat: [], screen: "", subagents: [], subagentChats: {}, tokens: 9_000, doc: null, approval: null, approve: null, stretch: null, btw: [], limit: null }), resumed };
     this.sessions.push(s);
     return s;

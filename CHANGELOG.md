@@ -8,6 +8,10 @@
 - Leaving the desktop sends each question still open, and only the turns that ended after you left.
 - A question held at the desktop still reaches the phone after a server restart.
 
+### Fixes
+
+- Sessions that Tern hibernated keep their age and chat, and a message from the phone wakes them.
+
 ## 0.18.0 (2026-12-24)
 
 ### Features

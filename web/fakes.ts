@@ -252,6 +252,7 @@ export function item(over: Partial<Item> = {}): Item {
     status: "idle",
     since: 0,
     starting: false,
+    hibernated: false,
     doc: null,
     page: null,
     unseen: null,

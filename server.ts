@@ -72,6 +72,8 @@ const SCREEN_POLL_MS = { terminal: 450, agent: 1200 };
 const PAGE_POLL_MS = 10_000;
 /** Which browser blocks Tern's window can capture is asked again after this long, though the pages didn't change. */
 const PAGES_TTL_MS = 60_000;
+/** How long a hibernated pane's omp gets to resume and connect once something is sent to it. */
+const WAKE_MS = 30_000;
 const BRIDGE_REPLY_MS = 2000;
 /** omp signals a voice call to OpenAI and opens its control socket before it answers. */
 const VOICE_START_MS = 30_000;
@@ -145,7 +147,7 @@ export type ServerOptions = {
 };
 
 /** The waits a test may shorten so it doesn't sit through production's. */
-export type ServerTimings = { answerStepMs: number; bridgeReplyMs: number; doneSettleMs: number; parkPollMs: number; projectsTimeoutMs: number; stateBatchMs: number; ternEventsRetryMs: number; waitingBatchMs: number };
+export type ServerTimings = { answerStepMs: number; bridgeReplyMs: number; doneSettleMs: number; parkPollMs: number; projectsTimeoutMs: number; stateBatchMs: number; ternEventsRetryMs: number; waitingBatchMs: number; wakeMs: number };
 
 export type ServerHandle = {
   port: number;
@@ -160,7 +162,7 @@ export type ServerHandle = {
 export function startServer(options: ServerOptions = {}): ServerHandle {
   const env = options.env ?? process.env;
   const HOME = options.home ?? homedir();
-  const timings: ServerTimings = { answerStepMs: ANSWER_STEP_MS, bridgeReplyMs: BRIDGE_REPLY_MS, doneSettleMs: DONE_SETTLE_MS, parkPollMs: PARK_POLL_MS, projectsTimeoutMs: PROJECTS_TIMEOUT_MS, stateBatchMs: STATE_BATCH_MS, ternEventsRetryMs: TERN_EVENTS_RETRY_MS, waitingBatchMs: WAITING_BATCH_MS, ...options.timings };
+  const timings: ServerTimings = { answerStepMs: ANSWER_STEP_MS, bridgeReplyMs: BRIDGE_REPLY_MS, doneSettleMs: DONE_SETTLE_MS, parkPollMs: PARK_POLL_MS, projectsTimeoutMs: PROJECTS_TIMEOUT_MS, stateBatchMs: STATE_BATCH_MS, ternEventsRetryMs: TERN_EVENTS_RETRY_MS, waitingBatchMs: WAITING_BATCH_MS, wakeMs: WAKE_MS, ...options.timings };
   migrateConfigDir(HOME, env);
   const CONFIG_DIR = configDir(env, HOME);
 
@@ -1084,6 +1086,8 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     status: string | null;
     /** An omp pane whose omp hasn't connected to /bridge yet: it is still starting. */
     starting: boolean;
+    /** Tern stopped its idle omp to free memory: `agent` comes from its transcript, and a message wakes it. */
+    hibernated: boolean;
     /** When `status` last changed (ms). */
     since: number;
     /** File blocks (Tern notes and opened files): the path shown read-only instead of a terminal. */
@@ -1171,14 +1175,15 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
     return ids.length ? fromHistory((db) => queryRecaps(db, ids), new Map()) : new Map();
   }
 
-  /** The omp session of every pane whose omp is connected to the bridge. */
-  async function readAgents(): Promise<Map<string, Agent>> {
-    const connected = [...bridges].filter(([, b]) => b.state.sessionId);
-    const recaps = readRecaps(connected.map(([, b]) => b.state.sessionId));
+  /** The omp session of every pane whose omp is connected to the bridge, or hibernated in Tern (`asleep`). */
+  async function readAgents(asleep: Promise<Map<string, string>>): Promise<Map<string, Agent>> {
+    const sessions: { pane: string; sessionId: string; jobs: Job[] }[] = [];
+    for (const [pane, sessionId] of await asleep) if (!bridges.has(pane)) sessions.push({ pane, sessionId, jobs: [] });
+    for (const [pane, b] of bridges) if (b.state.sessionId) sessions.push({ pane, sessionId: b.state.sessionId, jobs: b.state.jobs });
+    const recaps = readRecaps(sessions.map((s) => s.sessionId));
     const byPane = new Map<string, Agent>();
     await Promise.all(
-      connected.map(async ([pane, b]) => {
-        const sessionId = b.state.sessionId;
+      sessions.map(async ({ pane, sessionId, jobs }) => {
         const facts = await sessionFacts(sessionId);
         const recap = recaps.get(sessionId);
         const transcript = transcriptPath(sessionId);
@@ -1188,12 +1193,12 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
           recap: recap?.text ?? "",
           recapStale: recapStale(recap, facts?.lastTurn ?? 0),
           lastActivity: facts?.lastActivity ?? 0,
-          subagents: transcript ? countSubagents(subagentDir(transcript), b.state.jobs) : 0,
+          subagents: transcript ? countSubagents(subagentDir(transcript), jobs) : 0,
         });
       }),
     );
-    // Entries of sessions no longer bridged go; these maps would otherwise keep every session the server saw.
-    const ids = new Set(connected.map(([, b]) => b.state.sessionId));
+    // Entries of sessions neither bridged nor hibernated go; these maps would otherwise keep every session the server saw.
+    const ids = new Set(sessions.map((s) => s.sessionId));
     for (const id of sessionPaths.keys()) if (!ids.has(id)) sessionPaths.delete(id);
     const transcripts = new Set(sessionPaths.values());
     for (const path of factsCache.keys()) if (!transcripts.has(path)) factsCache.delete(path);
@@ -1234,6 +1239,65 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
    */
   function ternParks(tree: Obj): boolean {
     return arr(tree.sessions).some((s) => Array.isArray(obj(s).parked));
+  }
+
+  /** Whether Tern hibernated a pane and its omp isn't back yet: a woken one counts until it connects (`waking`). */
+  function isAsleep(b: Obj): boolean {
+    const id = String(b.id);
+    return !bridges.has(id) && (b.hibernated === true || waking.has(id));
+  }
+
+  /**
+   * The omp session of each pane Tern hibernated: its omp is stopped, so no bridge names it, but
+   * `tern inspect` keeps its transcript's path. Asked once per `tern ls`, and only while that lists
+   * such a pane.
+   */
+  let asleepCache: { tree: Promise<unknown>; value: Promise<Map<string, string>> } | null = null;
+  function hibernatedSessions(tree: Promise<{ out: string; error: string | null }>): Promise<Map<string, string>> {
+    if (asleepCache?.tree !== tree) asleepCache = { tree, value: askHibernated(tree) };
+    return asleepCache.value;
+  }
+  async function askHibernated(tree: Promise<{ out: string; error: string | null }>): Promise<Map<string, string>> {
+    const sessions = new Map<string, string>();
+    try {
+      const ids = new Set(blocksIn(obj(JSON.parse((await tree).out))).filter(isAsleep).map((b) => String(b.id)));
+      if (!ids.size) return sessions;
+      for (const p of arr(obj(JSON.parse((await tern(["inspect", "--json"])).out)).panes).map(obj)) {
+        const path = str(p.omp_session_file);
+        const id = /^[^_]+_([\w-]+)\.jsonl$/.exec(basename(path))?.[1];
+        if (!id || !ids.has(String(p.pane))) continue;
+        sessions.set(String(p.pane), id);
+        sessionPaths.set(id, path);
+      }
+    } catch {
+      // Without an answer the panes list without their sessions until the next `tern ls`.
+    }
+    return sessions;
+  }
+
+  /** Running wakes by pane: a second send meanwhile joins the first. */
+  const waking = new Map<string, Promise<string | null>>();
+  /**
+   * Before anything is typed into a pane: resumes its omp if Tern hibernated it, and waits until it
+   * reports over the bridge; null once it has (or was awake), else the error.
+   */
+  function wakePane(item: Item): Promise<string | null> {
+    const { block } = item;
+    let wake = waking.get(block);
+    if (!wake) {
+      if (!item.hibernated || bridges.has(block)) return Promise.resolve(null);
+      wake = (async () => {
+        const { error } = await tern(["wake", block]);
+        if (error) return error;
+        for (const end = Date.now() + timings.wakeMs; Date.now() < end && !stopped; await Bun.sleep(100)) if (bridges.get(block)?.state.status) return null;
+        return "Tern woke the session, but its omp didn't connect; look at it on the desktop";
+      })().finally(() => {
+        waking.delete(block);
+        invalidateTree();
+      });
+      waking.set(block, wake);
+    }
+    return wake;
   }
 
   /** Every session's parked blocks in a `tern ls --json` tree (none before Tern 1.0.2). */
@@ -1353,7 +1417,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
 
   async function buildState(): Promise<State> {
     const treeCall = ternTree();
-    const [ls, agents, settings, decks, pages] = await Promise.all([treeCall, readAgents(), ompSettings(), ternDecks(treeCall), ternPages(treeCall)]);
+    const [ls, agents, settings, decks, pages] = await Promise.all([treeCall, readAgents(hibernatedSessions(treeCall)), ompSettings(), ternDecks(treeCall), ternPages(treeCall)]);
     let tree: Obj = {};
     try {
       tree = obj(JSON.parse(ls.out));
@@ -1402,7 +1466,9 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
       const t = splitTitle(raw);
       const icon = t.icon ?? (doc ? docIcon(doc, !!note) : page ? "\u{F059F}" /* md-web */ : null);
       const { project, branch } = repos.get(cwd)!;
-      const status = bridge?.state.status || null;
+      // Tern hibernates omps at rest. One whose session `tern inspect` didn't name still wakes on a message.
+      const hibernated = isAsleep(b) && (!!agent || /^omp(\s|$)/.test(str(b.command)));
+      const status = bridge?.state.status || (hibernated && agent ? "idle" : null);
       // The bridge's clock starts at its connect; an idle session dates from its last entry.
       const since = status === "idle" && agent?.lastActivity ? agent.lastActivity : (bridge?.state.since ?? 0);
       // The counts follow the list: a parked pane shows there only while it needs you (web/lib.ts onList).
@@ -1436,7 +1502,8 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
             }
           : null,
         status,
-        starting: !bridge && b.exited == null && /^omp(\s|$)/.test(str(b.command)),
+        starting: !bridge && !hibernated && b.exited == null && /^omp(\s|$)/.test(str(b.command)),
+        hibernated,
         activity:
           status === "working"
             ? bridge?.state.run?.intent || null
@@ -1809,7 +1876,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
   }
 
   const subagentFacts = new Map<string, SubagentFacts>();
-  /** A session's subagents; none while its omp isn't bridged (its transcript is unknown then). */
+  /** A session's subagents; none while its omp is neither bridged nor hibernated (its transcript is unknown then). */
   async function readSubagents(item: Item): Promise<Subagent[]> {
     const transcript = item.agent ? transcriptPath(item.agent.sessionId) : null;
     return transcript ? listSubagents(subagentDir(transcript), item.live?.jobs ?? [], subagentFacts) : [];
@@ -2617,7 +2684,8 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
       // Sessions that ran in a pane or got a typed prompt and that no pane's omp reports now, for the
       // new-omp sheet's Closed tab; `q` searches all of them, Claude Code's and Codex's too.
       const query = url.searchParams.get("q") ?? "";
-      const skip = new Set([...[...bridges.values()].map((b) => b.state.sessionId), ...dismissed.all()]);
+      const open = (await getState()).projects.flatMap((p) => p.items).flatMap((i) => (i.agent ? [i.agent.sessionId] : []));
+      const skip = new Set([...open, ...[...bridges.values()].map((b) => b.state.sessionId), ...dismissed.all()]);
       const others = async () => (await otherSessions(CLAUDE_DIR, CODEX_DIR)).sessions;
       const sessions = await closedSessions({ history: fromHistory, sessionsDir: SESSIONS_DIR, seen: seen.all(), skip, limit: CLOSED_LIMIT, query, others });
       return json({ sessions, home: HOME });
@@ -2812,8 +2880,12 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
           if (session && "status" in session) return json(session.body, session.status);
           return done(await parkPane(block, action === "park", session?.id ?? null, native));
         }
-        case "keys":
-          return done(await sendKeys(block, arr(body.keys).map((k) => str(k))));
+        case "keys": {
+          const keys = arr(body.keys).map((k) => str(k));
+          // Refused keys leave a hibernated session asleep.
+          const error = keys.every((k) => KEYS[k] === true) ? await wakePane(item) : null;
+          return done(error ?? (await sendKeys(block, keys)));
+        }
         case "type": {
           // Live typing into a terminal's own prompt: erase what changed, then type the rest.
           const back = Math.max(Math.trunc(num(body.back)), 0);
@@ -2829,7 +2901,7 @@ export function startServer(options: ServerOptions = {}): ServerHandle {
           const images = promptImages(body.images);
           if (typeof images === "string") return json({ error: images }, 400);
           if (body.id !== undefined && (typeof body.id !== "string" || !SEND_ID.test(body.id))) return json({ error: "bad id" }, 400);
-          return done(await submit(block, str(body.text), images, body.followUp === true, str(body.id)));
+          return done((await wakePane(item)) ?? (await submit(block, str(body.text), images, body.followUp === true, str(body.id))));
         }
         case "continue": {
           // A session stopped on a usage limit: go on now, once the limit resets, or no longer then.

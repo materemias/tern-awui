@@ -102,6 +102,7 @@ function omp(block: string, project: string, title: string, over: Partial<Item>)
     live: demoLive(),
     status: "idle",
     starting: false,
+    hibernated: false,
     since: 0,
     doc: null,
     page: null,

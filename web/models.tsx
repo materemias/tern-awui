@@ -35,6 +35,7 @@ export function ModelSheet({
   roles,
   current,
   bridged,
+  hibernated = false,
   send,
   onCycle,
   onClose,
@@ -43,6 +44,7 @@ export function ModelSheet({
   roles: Role[];
   current: Live | null;
   bridged: boolean;
+  hibernated?: boolean;
   send: (path: string, body: unknown) => Promise<string | null>;
   onCycle: () => void;
   onClose: () => void;
@@ -107,7 +109,9 @@ export function ModelSheet({
         {!bridged ? (
           <>
             <div class="muted small sheet-note">
-              This session started before the tern-mobile extension, so only cycling works. Restart it to pick directly.
+              {hibernated
+                ? "This session is hibernated, so only cycling works. Cycling or a message wakes it; then you can pick directly."
+                : "This session started before the tern-mobile extension, so only cycling works. Restart it to pick directly."}
             </div>
             <button class="sheet-row" onClick={onCycle}>
               <span class="role">Next model</span>

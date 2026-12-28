@@ -62,6 +62,7 @@ function item(over: Partial<Item> = {}): Item {
     status: "idle",
     since: NOW - 60_000,
     starting: false,
+    hibernated: false,
     doc: null,
     page: null,
     unseen: null,

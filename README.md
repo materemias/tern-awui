@@ -61,6 +61,7 @@ tern-awui runs no agents of its own. Every session it shows is an omp in a Tern 
 - **+ omp** starts omp in a new Tern tab in any project folder.
 - **Closed** reopens an omp, Claude Code or Codex session you typed into in a new Tern tab, and searches all of them.
 - **Park** puts a session, file or note away in Tern, still running, and the **Parked** tab brings it back.
+- **Hibernated sessions** stay in the list with their age and chat, and a message wakes them.
 - **Show on desktop** brings the session's pane to the front in Tern, and **Close** closes it.
 - **Tern sessions.** With more than one, chips under the header narrow the list to one.
 - **Updates.** Tern shows a toast when a new release is out, and **tern-awui: Update** in its palette installs it.

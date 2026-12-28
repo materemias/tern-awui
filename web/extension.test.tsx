@@ -64,6 +64,7 @@ function item(live: Partial<Live> | null, status = "idle"): Item {
     status,
     since: 0,
     starting: false,
+    hibernated: false,
     doc: null,
     page: null,
     unseen: null,

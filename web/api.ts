@@ -75,6 +75,8 @@ export type Item = {
   status: string | null;
   /** An omp pane whose omp hasn't connected yet: it is still starting. */
   starting: boolean;
+  /** Tern stopped its idle omp to free memory; sending a message wakes it. */
+  hibernated: boolean;
   since: number;
   doc: string | null;
   /** A browser block's page address: the phone shows its screenshot instead of a terminal. */
