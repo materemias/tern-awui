@@ -10,7 +10,7 @@ beforeEach(() => {
   for (const dir of ["web", "assets", "assets/symbols", "dist"]) mkdirSync(join(root, dir));
   writeFileSync(join(root, "web", "app.tsx"), 'console.log("new release");');
   for (const file of ["index.html", "style.css", "manifest.webmanifest", "sw.js"]) writeFileSync(join(root, "web", file), `new ${file}`);
-  for (const file of ["icon-v3-32.png", "icon-v3-180.png", "icon-v3-192.png", "icon-v3-512.png", "icon-v3-maskable-512.png", "symbols/e0-0f3ac779.woff2", "symbols/f00-a1b2c3d4.woff2"]) writeFileSync(join(root, "assets", file), "asset");
+  for (const file of ["icon-v4-32.png", "icon-v4-180.png", "icon-v4-192.png", "icon-v4-512.png", "icon-v4-maskable-512.png", "symbols/e0-0f3ac779.woff2", "symbols/f00-a1b2c3d4.woff2"]) writeFileSync(join(root, "assets", file), "asset");
   writeFileSync(join(root, "assets", "symbols", "symbols.css"), FONTS);
   writeFileSync(join(root, "dist", "index.html"), "working release");
 });
@@ -27,7 +27,7 @@ describe("installer build publication", () => {
     expect(readdirSync(root).filter((file) => file.startsWith(".dist-"))).toEqual([]);
   });
 
-  test.each(["symbols/f00-a1b2c3d4.woff2", "symbols/symbols.css", "icon-v3-maskable-512.png"])("missing %s leaves the previous release intact", (asset) => {
+  test.each(["symbols/f00-a1b2c3d4.woff2", "symbols/symbols.css", "icon-v4-maskable-512.png"])("missing %s leaves the previous release intact", (asset) => {
     rmSync(join(root, "assets", asset));
     expect(build().exitCode).not.toBe(0);
     expect(readFileSync(join(root, "dist", "index.html"), "utf8")).toBe("working release");

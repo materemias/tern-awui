@@ -24,7 +24,7 @@ if (location.hash.length <= 1) history.replaceState(null, "", "#/b/23");
 // screenshot and link, as Android's share sheet would hand them over.
 setShareLoader(async (id) => {
   if (id !== "demo") return null;
-  const image = await (await realFetch("icon-v3-180.png")).blob();
+  const image = await (await realFetch("icon-v4-180.png")).blob();
   return { text: shareText("Build failing on main", "CI log: https://example.com/ci/1234", "https://example.com/ci/1234"), images: [image] };
 });
 

@@ -27,7 +27,7 @@ try {
   }
 
   for (const f of ["index.html", "manifest.webmanifest", "sw.js"]) copyFileSync(join(root, "web", f), join(staging, f));
-  for (const f of ["icon-v3-32.png", "icon-v3-180.png", "icon-v3-192.png", "icon-v3-512.png", "icon-v3-maskable-512.png"]) copyFileSync(join(root, "assets", f), join(staging, f));
+  for (const f of ["icon-v4-32.png", "icon-v4-180.png", "icon-v4-192.png", "icon-v4-512.png", "icon-v4-maskable-512.png"]) copyFileSync(join(root, "assets", f), join(staging, f));
   // The symbols font's @font-face rules (assets.ts) go first in style.css; every chunk they name is copied, so a missing one fails the build.
   const fonts = readFileSync(join(root, "assets", "symbols", "symbols.css"), "utf8");
   const chunks = [...fonts.matchAll(/url\("(symbols\/[0-9a-f]+-[0-9a-f]{8}\.woff2)"\)/g)].map(([, f]) => f);

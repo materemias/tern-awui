@@ -62,7 +62,7 @@ try {
   for (const f of chunks) copyFileSync(join(root, "assets", f), join(staging, f));
   writeFileSync(join(staging, "style.css"), fonts + readFileSync(join(root, "web", "style.css"), "utf8"));
   copyFileSync(join(root, "web", "demo.css"), join(staging, "demo.css"));
-  for (const f of ["icon-v3-32.png", "icon-v3-180.png"]) copyFileSync(join(root, "assets", f), join(staging, f));
+  for (const f of ["icon-v4-32.png", "icon-v4-180.png"]) copyFileSync(join(root, "assets", f), join(staging, f));
 
   // mkdtemp makes it owner-only; GitHub Pages serves what its artifact can read.
   chmodSync(staging, 0o755);

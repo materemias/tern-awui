@@ -71,25 +71,25 @@ if (process.argv[2] === "symbols") {
   console.log("regenerated assets/symbols/");
   process.exit(0);
 }
-// The app icon: assets/icon.png, a 512 px full-bleed ink tern head on cream paper, is the one source
-// for the PWA, the favicon and the Android launcher. Bump v3 when it changes.
-const paper = "#FCF0DE";
+// The app icon: assets/icon.png, a 512 px full-bleed chalk tern head on black, is the one source
+// for the PWA, the favicon and the Android launcher. Bump v4 when it changes.
+const paper = "#0E0E0E";
 // Every size and crop below assumes a 512 px source.
 const src = join(tmpdir(), `tern-awui-icon-${process.pid}.png`);
 run(["magick", join(out, "icon.png"), "-resize", "512x512", "-background", paper, "-gravity", "center", "-extent", "512x512", src]);
-// Maskable: the ink must fit the 40%-radius safe circle, so the drawing shrinks to 90% on paper.
-const tile = join(out, "icon-v3-maskable-512.png");
-run(["magick", src, "-resize", "460x460", "-background", paper, "-gravity", "center", "-extent", "512x512", tile]);
+// Maskable: the drawing must fit the 40%-radius safe circle, so it shrinks to 87% on the background.
+const tile = join(out, "icon-v4-maskable-512.png");
+run(["magick", src, "-resize", "444x444", "-background", paper, "-gravity", "center", "-extent", "512x512", tile]);
 const rounded = ["-alpha", "set", "(", "-size", "512x512", "xc:none", "-fill", "white", "-draw", "roundrectangle 0,0,511,511,112,112", ")", "-compose", "DstIn", "-composite"];
 for (const size of [180, 192, 512]) {
-  run(["magick", src, ...rounded, "-resize", `${size}x${size}`, join(out, `icon-v3-${size}.png`)]);
+  run(["magick", src, ...rounded, "-resize", `${size}x${size}`, join(out, `icon-v4-${size}.png`)]);
 }
-// The favicon crops to the drawing (cap, eye, bill), which at 32 px would otherwise be a thin line.
-run(["magick", src, "-crop", "420x420+46+20", "+repage", "-resize", "512x512", ...rounded, "-resize", "32x32", join(out, "icon-v3-32.png")]);
+// The favicon crops off the tail wisps, so the head and bill stay large at 32 px.
+run(["magick", src, "-crop", "400x400+90+58", "+repage", "-resize", "512x512", ...rounded, "-resize", "32x32", join(out, "icon-v4-32.png")]);
 // Android's launcher (android/app/build.gradle.kts copies it; its monochrome vector is traced in these 432 px coordinates).
 run(["magick", src, "-resize", "432x432", join(out, "android-icon.png")]);
 symbols();
-const pngs = [tile, join(out, "android-icon.png"), ...[32, 180, 192, 512].map((size) => join(out, `icon-v3-${size}.png`))];
+const pngs = [tile, join(out, "android-icon.png"), ...[32, 180, 192, 512].map((size) => join(out, `icon-v4-${size}.png`))];
 // pngquant exits 99 when a file can't meet the quality floor: it keeps that file as it was.
 if (Bun.which("pngquant")) run(["pngquant", "--quality", "85-100", "--speed", "1", "--strip", "--force", "--ext", ".png", ...pngs], [99]);
 else console.log("pngquant not found: PNGs left unquantized");

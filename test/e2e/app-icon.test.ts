@@ -39,9 +39,9 @@ describe.skipIf(!CHROMIUM)("installed app artwork", () => {
           for (let i = 0; i < pixels.length; i += 4) {
             const alpha = pixels[i + 3]!;
             minAlpha = Math.min(minAlpha, alpha);
-            // Count only the drawing (black cap and eye, orange-red bill), not the cream paper or transparent corners.
+            // Count only the drawing (cream face and cap outline, orange-red bill), not the black background or transparent corners.
             const [r, g, b] = [pixels[i]!, pixels[i + 1]!, pixels[i + 2]!];
-            if (alpha < 240 || (Math.max(r, g, b) >= 160 && r - b < 100)) continue;
+            if (alpha < 240 || Math.max(r, g, b) < 100) continue;
             ink++;
             const x = (i / 4) % canvas.width;
             const y = Math.floor(i / 4 / canvas.width);
@@ -54,8 +54,8 @@ describe.skipIf(!CHROMIUM)("installed app artwork", () => {
       for (const icon of icons) {
         expect(icon.width).toBe(icon.size);
         expect(icon.height).toBe(icon.size);
-        expect(icon.inkFraction).toBeGreaterThan(0.02);
-        expect(icon.inkFraction).toBeLessThan(0.3);
+        expect(icon.inkFraction).toBeGreaterThan(0.1);
+        expect(icon.inkFraction).toBeLessThan(0.4);
         if (icon.purpose === "maskable") {
           expect(icon.minAlpha).toBe(255);
           expect(icon.maxInkRadius).toBeLessThanOrEqual(0.4);
